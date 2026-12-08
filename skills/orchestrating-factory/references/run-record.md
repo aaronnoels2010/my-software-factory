@@ -13,6 +13,8 @@ Deliverable: <file, page, report, or "repo change">
 Exit test:   <command, page or observation a second person can check>
 Level:       L0 | L1 | L2
 Delegation:  none | readers | readers+writers
+Tier:        T1 cheap | T2 standard | T3 deep
+Budget:      <tool calls or minutes, and the cap on retries>
 Constraints: <hard limits, or "none">
 
 ## Source
@@ -86,6 +88,7 @@ Assumptions:  <decisions taken without a person>
 Blocked:      <slice -> reason -> what would unblock>
 Shipped:      <what changed and where>
 Cost:         <agents started, retries>
+Gaps:         <G-ids opened, proven, written or served> | none
 Curated:      <journal lines folded, pages touched>
 Not verified: <what remains unproved>
 ```

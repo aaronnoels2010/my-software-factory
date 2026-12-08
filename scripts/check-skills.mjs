@@ -13,6 +13,16 @@ const dirs = readdirSync(skillsDir).filter((d) => {
   return statSync(join(skillsDir, d)).isDirectory();
 });
 
+function mdFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory()
+      ? mdFiles(join(dir, e.name))
+      : e.name.endsWith(".md")
+        ? [join(dir, e.name)]
+        : []
+  );
+}
+
 for (const dir of dirs) {
   const file = join(skillsDir, dir, "SKILL.md");
   const at = `skills/${dir}/SKILL.md`;
@@ -59,8 +69,27 @@ for (const dir of dirs) {
 
   if (/\\[A-Za-z0-9_]/.test(rest)) problems.push(`${at}: Windows-style path found, use forward slashes`);
 
-  for (const [, target] of text.matchAll(/\]\(([^)]+\.md)\)/g)) {
-    if (!existsSync(resolve(dirname(file), target))) problems.push(`${at}: broken relative link ${target}`);
+  for (const md of mdFiles(join(skillsDir, dir))) {
+    const label = md.slice(root.length + 1);
+    for (const [, raw] of readFileSync(md, "utf8").matchAll(/\]\(([^)\s]+\.md(?:#[^)]*)?)\)/g)) {
+      const target = raw.split("#")[0];
+      if (/^[a-z]+:/i.test(target)) continue;
+      if (!existsSync(resolve(dirname(md), target))) {
+        problems.push(`${label}: broken relative link ${raw}`);
+      }
+    }
+  }
+}
+
+const agentsPath = join(root, "AGENTS.md");
+if (existsSync(agentsPath)) {
+  const agents = readFileSync(agentsPath, "utf8");
+  const listed = new Set(
+    [...agents.matchAll(/\]\(skills\/([^/)]+)\/SKILL\.md\)/g)].map((m) => m[1])
+  );
+  for (const name of dirs) if (!listed.has(name)) problems.push(`AGENTS.md: no row for skill "${name}"`);
+  for (const name of listed) {
+    if (!dirs.includes(name)) problems.push(`AGENTS.md: row for "${name}" but skills/${name} does not exist`);
   }
 }
 

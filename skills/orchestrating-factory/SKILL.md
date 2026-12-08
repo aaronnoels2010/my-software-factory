@@ -107,9 +107,13 @@ Resume by reading the brief and the record, then continuing at the first row tha
 - [prototyping-ideas](../prototyping-ideas/SKILL.md) tests uncertain assumptions.
 - [designing-architecture](../designing-architecture/SKILL.md) evaluates and records design choices.
 - [scoping-tasks](../scoping-tasks/SKILL.md) and [planning-work](../planning-work/SKILL.md) supply the first two phases.
+- [triaging-requests](../triaging-requests/SKILL.md) writes the brief this loop consumes, with its tier and budget.
+- [diagnosing-failures](../diagnosing-failures/SKILL.md) runs the bug station and produces the cause.
 - [implementing-changes](../implementing-changes/SKILL.md) runs the build phase.
 - [verifying-changes](../verifying-changes/SKILL.md) and [reviewing-code](../reviewing-code/SKILL.md) are the gates.
+- [verifying-ui](../verifying-ui/SKILL.md) supplies the evidence for a slice whose exit test is a page.
+- [landing-changes](../landing-changes/SKILL.md) turns finished slices into one branch and one pull request.
 - [writing-docs](../writing-docs/SKILL.md) runs the write station and derives a changelog from history.
 - [auditing-code](../auditing-code/SKILL.md) is the audit station, with triage and re-audit, plus the scheduled whole-repo pass.
 - [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) runs the final curate phase.
-- [authoring-skills](../authoring-skills/SKILL.md) writes the skill when the same wall is hit twice.
+- [authoring-skills](../authoring-skills/SKILL.md) writes the skill when a gap's procedure passed its check, or when the same wall is hit twice.

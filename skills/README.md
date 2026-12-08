@@ -77,6 +77,12 @@ last and loop back to the failing step until it passes.
 - Fragile sequence (migration, release): give the exact command and say "do not
   add flags".
 
+## Unattended runs
+
+A skill that can stop must leave four things: the partial result, the assumption
+it took, the reason in `RUN.md`, and what would unblock it. A run that ends
+`blocked` is a result. A run that waits for a person is a failure.
+
 ## Cross-references
 
 ```markdown
@@ -111,6 +117,7 @@ review and every harness can read.
 | `flows/<behavior>.md` | One behavior end to end, written on the second ask only | 60 lines |
 | `decisions/NNNN-title.md` | MADR 4.0.0 decision record | - |
 | `questions.md` | Open questions, so the next agent does not ask again | - |
+| `gaps.md` | Capabilities no skill covers; the door into `authoring-skills` | - |
 | `journal.md` | Append-only lines; one curator folds them into pages | - |
 
 Store reasons, invariants and entry points. Compute edges; never store a caller
@@ -125,7 +132,13 @@ mismatch, read the code and correct the page.
 | --- | --- | --- |
 | Claude Code | `~/.claude/skills/<name>` | symlink to this repo |
 | omo / senpi | `~/.agents/skills/<name>` | symlink to this repo |
+| OpenCode | `~/.claude/skills` or `~/.agents/skills` | the same symlinks |
+| GitHub Copilot, VS Code | `~/.claude/skills`, `~/.agents/skills`, `~/.copilot/skills` | the same symlinks |
+| GitHub Copilot CLI | `~/.agents/skills`, `~/.copilot/skills` | the same symlinks |
 | Codex | `AGENTS.md` at the repo root | index table; Codex reads the file on demand |
+
+A project can also hold skills in `.github/skills/` or `.claude/skills/`, which
+Copilot and OpenCode read per repository.
 
 Symlinks mean one edit reaches every harness at once. `scripts/link-skills.sh
 --unlink` removes only links that point back into this repo.

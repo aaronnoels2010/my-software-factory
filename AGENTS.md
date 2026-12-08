@@ -9,6 +9,7 @@ Read a skill file before you do that job. Do not guess its steps.
 
 | Skill | Use when |
 | --- | --- |
+| [triaging-requests](skills/triaging-requests/SKILL.md) | A request arrives with no plan, or must start without a person to ask. |
 | [adopting-repos](skills/adopting-repos/SKILL.md) | The factory meets a new repository, or one with its own tooling. |
 | [scoping-tasks](skills/scoping-tasks/SKILL.md) | A request is vague, large, or has no clear end state. |
 | [ingesting-documents](skills/ingesting-documents/SKILL.md) | Source documents need extraction and precise references. |
@@ -19,13 +20,18 @@ Read a skill file before you do that job. Do not guess its steps.
 | [maintaining-workspace-knowledge](skills/maintaining-workspace-knowledge/SKILL.md) | A workspace must be remembered, or the knowledge base is stale. |
 | [planning-work](skills/planning-work/SKILL.md) | A job splits into parts that can run in parallel. |
 | [exploring-codebase](skills/exploring-codebase/SKILL.md) | You must find where behavior lives before you plan. |
+| [reading-history](skills/reading-history/SKILL.md) | A question asks why code is the way it is. |
+| [researching-sources](skills/researching-sources/SKILL.md) | The answer depends on an outside library, version or standard. |
+| [diagnosing-failures](skills/diagnosing-failures/SKILL.md) | Something is broken and the cause is not known. |
 | [implementing-changes](skills/implementing-changes/SKILL.md) | A slice is ready and needs code. |
 | [verifying-changes](skills/verifying-changes/SKILL.md) | After a code change, before you call it done. |
+| [verifying-ui](skills/verifying-ui/SKILL.md) | A change touches a page, route, component or style. |
 | [verifying-claims](skills/verifying-claims/SKILL.md) | A document must be proved against its sources before it ships. |
 | [reviewing-code](skills/reviewing-code/SKILL.md) | A diff is ready to merge and needs a second pair of eyes. |
+| [landing-changes](skills/landing-changes/SKILL.md) | Parallel slices must become one branch, or a slice must be reverted. |
 | [writing-docs](skills/writing-docs/SKILL.md) | A change needs a document, or a document drifted from the code. |
 | [auditing-code](skills/auditing-code/SKILL.md) | The whole repo needs a risk pass, or a release is near. |
-| [authoring-skills](skills/authoring-skills/SKILL.md) | The same problem or manual procedure keeps returning and needs a skill. |
+| [authoring-skills](skills/authoring-skills/SKILL.md) | The same problem keeps returning, or a run proved a capability no skill covers. |
 | [orchestrating-factory](skills/orchestrating-factory/SKILL.md) | Several slices must run through the loop without you. |
 
 Add a row here when you add a skill. The index and the folder list must agree.
@@ -62,17 +68,37 @@ This repo remembers itself in `knowledge/`. Read it before you re-derive anythin
 A question asked twice becomes `knowledge/flows/<behavior>.md`. The first ask
 only goes into `knowledge/questions.md`.
 
+A capability no skill covers goes into `knowledge/gaps.md`. That ledger is the
+only door into `authoring-skills` without a repeat. A gap that blocks the work
+is written as a candidate in `runs/<id>/skills/`, used, proven, then promoted.
+
 ## Harness setup
 
-Claude Code and omo read symlinked copies of every skill:
+One link per skill in two folders covers every harness on this machine:
 
 ```bash
 scripts/link-skills.sh          # create links in ~/.claude/skills and ~/.agents/skills
 scripts/link-skills.sh --unlink # remove links that point into this repo
 ```
 
-Codex does not load skill folders. It reads this file. A Codex session in this
-repo sees the table above and opens the skill file it needs.
+| Harness | Reads | Extra work |
+| --- | --- | --- |
+| Claude Code | `~/.claude/skills` | none |
+| omo / senpi | `~/.agents/skills` | none |
+| OpenCode | `~/.claude/skills` and `~/.agents/skills` | none |
+| GitHub Copilot, VS Code | `~/.claude/skills`, `~/.agents/skills`, `~/.copilot/skills` | none |
+| GitHub Copilot CLI | `~/.agents/skills`, `~/.copilot/skills` | none |
+| Codex | this file | none; it does not load skill folders |
+
+Check a Copilot install with `copilot skill list`. A harness that reads only its
+own folder takes a directory argument:
+
+```bash
+scripts/link-skills.sh "$HOME/.copilot/skills"
+```
+
+For a team that wants the skills in one repository only, copy them into
+`.github/skills/`, which Copilot reads as a project folder.
 
 Do not edit a skill inside a harness folder. Edit it here; the symlink carries
 the change everywhere.

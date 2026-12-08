@@ -19,7 +19,8 @@ None yet. A flow page is written on the second ask of the same question. See `qu
 | 0001 | Harness-neutral Markdown skills, delivered by symlink | accepted |
 | 0002 | Documents use an existing standard and version, never an invented structure | accepted |
 | 0003 | Workspace memory is Markdown in `knowledge/`, edges computed not stored | accepted |
+| 0004 | Every request is routed through one table before work starts | accepted |
 
 ## Not here
 
-No build system, no tests, no git repository. Nothing in this repo runs in production; the skills are instructions, and the three scripts are the only executable code.
+No build system and no tests. Nothing in this repo runs in production; the skills are instructions, and the three scripts are the only executable code.

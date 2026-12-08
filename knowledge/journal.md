@@ -7,3 +7,13 @@ Format: `YYYY-MM-DD | module | fact in one sentence | path:line`
 2026-12-07 | harness-linking | Codex reads AGENTS.md, not skill folders, so linking changes nothing for Codex. | skills/README.md:1
 2026-12-07 | orchestrating-factory | The loop keeps its state in `runs/<id>/`; `scripts/check-run.mjs` fails on missing evidence, two writers on one path and a `block` verdict. | skills/orchestrating-factory/SKILL.md:1
 2026-12-07 | orchestrating-factory | Docs, changelog, audit and bug jobs now reach evidence: docs-impact line, changelog derived from history with a SemVer rule, audit triage with accepted risks and re-audit. | skills/orchestrating-factory/SKILL.md:71
+2026-12-08 | skill-library | Six skills added - triaging-requests, diagnosing-failures, reading-history, researching-sources, verifying-ui, landing-changes - for 24 total. | AGENTS.md:10
+2026-12-08 | skill-library | A cold run that could read only SKILL.md invented its chain; the router needs its route table, so a fallback rule now covers an unreadable table. | skills/triaging-requests/SKILL.md:21
+2026-12-08 | validator | check-skills.mjs now fails when AGENTS.md and the skill folders disagree, in both directions. | scripts/check-skills.mjs:67
+2026-12-08 | harness-linking | `copilot skill list` finds the factory skills through ~/.agents/skills and OpenCode finds them through ~/.claude/skills, so neither needs a second copy. | AGENTS.md:73
+2026-12-08 | validator | The link check now scans every markdown file under a skill folder, not only SKILL.md. | scripts/check-skills.mjs:62
+2026-12-08 | triaging-requests | A request with no table row (CI setup) composed implementing-changes -> verifying-changes, rejected the nearest five-step row and named the missing skill as a gap. | skills/triaging-requests/SKILL.md:21
+2026-12-08 | triaging-requests | The six job types name an evidence shape, not a domain, so a new domain maps to an existing type by evidence instead of blocking. | skills/triaging-requests/SKILL.md:38
+2026-12-08 | authoring-skills | The gate for a new skill moved from repetition to proof: a gap whose check passed is a case, beside the repeated wall. | skills/authoring-skills/SKILL.md:8
+2026-12-08 | authoring-skills | A blocking gap is written as a candidate in runs/<id>/skills/, used, proven, then promoted; a candidate is never linked or indexed. | skills/authoring-skills/SKILL.md:45
+2026-12-08 | gaps | The ledger lives in knowledge/gaps.md, one row per capability, and ends at skill written or rejected. | knowledge/gaps.md:1

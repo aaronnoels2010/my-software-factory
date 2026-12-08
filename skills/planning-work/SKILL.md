@@ -37,6 +37,8 @@ Slices:
   1. <name> | writer|reader | files | check | after: <slice>
 Order:
 Parallel groups: <group 1>, <group 2>
+Merge order: <slice order for landing-changes>
+Branches: <slice -> branch, or "one landing branch">
 ```
 
 ## Related
@@ -44,4 +46,5 @@ Parallel groups: <group 1>, <group 2>
 - [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) supplies the module seams this plan cuts along.
 - [scoping-tasks](../scoping-tasks/SKILL.md) writes the scope this plan consumes.
 - [implementing-changes](../implementing-changes/SKILL.md) runs one writer slice.
+- [landing-changes](../landing-changes/SKILL.md) merges the slices in the order this plan writes.
 - [orchestrating-factory](../orchestrating-factory/SKILL.md) runs the plan and owns the gates.
