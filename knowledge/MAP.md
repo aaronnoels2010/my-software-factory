@@ -1,0 +1,25 @@
+# Map
+
+What this repo is: a harness-neutral skill library for Claude Code, omo/senpi and Codex, one skill per job.
+
+| Module | Owns | Entry point | Page |
+| --- | --- | --- | --- |
+| skill-library | `skills/*/SKILL.md`, the contract | `skills/README.md:1` | modules/skill-library.md |
+| harness-linking | symlinks into each harness | `scripts/link-skills.sh:1` | modules/harness-linking.md |
+| validator | the rules a skill must pass | `scripts/check-skills.mjs:1` | modules/validator.md |
+
+## Flows
+
+None yet. A flow page is written on the second ask of the same question. See `questions.md`.
+
+## Decisions
+
+| Id | Decision | Status |
+| --- | --- | --- |
+| 0001 | Harness-neutral Markdown skills, delivered by symlink | accepted |
+| 0002 | Documents use an existing standard and version, never an invented structure | accepted |
+| 0003 | Workspace memory is Markdown in `knowledge/`, edges computed not stored | accepted |
+
+## Not here
+
+No build system, no tests, no git repository. Nothing in this repo runs in production; the skills are instructions, and the three scripts are the only executable code.

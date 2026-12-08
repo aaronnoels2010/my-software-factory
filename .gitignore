@@ -1,0 +1,6 @@
+# Local agent harness state. Never shared.
+.omo/
+.remember/
+
+# macOS
+.DS_Store
