@@ -25,7 +25,7 @@ Track this checklist:
 
 ## Start a run
 
-1. Create `runs/<YYYYMMDD>-<slug>/` at the repo root. Never commit this folder.
+1. Create `runs/<YYYYMMDD>-<slug>/` at the repo root. Keep it local while the run is open. Commit `BRIEF.md`, `RUN.md` and `REPORT.md` with the change they prove, so a reviewer can audit the evidence. Never commit scratch output.
 2. Write `BRIEF.md` from the request: goal, type, deliverable, exit test, level, delegation, constraints.
 3. Run `adopt` when `knowledge/adoption.md` is missing.
 4. Read the type in the table. If it is missing, infer it, record the assumption, and continue.
