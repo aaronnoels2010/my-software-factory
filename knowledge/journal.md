@@ -18,3 +18,5 @@ Format: `YYYY-MM-DD | module | fact in one sentence | path:line`
 2026-12-08 | authoring-skills | A blocking gap is written as a candidate in runs/<id>/skills/, used, proven, then promoted; a candidate is never linked or indexed. | skills/authoring-skills/SKILL.md:45
 2026-12-08 | gaps | The ledger lives in knowledge/gaps.md, one row per capability, and ends at skill written or rejected. | knowledge/gaps.md:1
 2026-12-08 | orchestrating-factory | The rule "never commit runs/" contradicted the evidence gate and the first commit, which already held one run; a finished run record is now committed with its change. | skills/orchestrating-factory/SKILL.md:28
+2026-12-08 | harness-linking | A clean clone plus link-skills.sh on an empty HOME yields 24 skills and 48 links, and the validator passes; the clone is the only install step. | AGENTS.md:86
+2026-12-08 | harness-linking | `copilot skill add <dir>` registers a skill folder with no symlink, which is the Windows path. | AGENTS.md:103

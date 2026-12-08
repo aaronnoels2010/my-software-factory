@@ -100,5 +100,28 @@ scripts/link-skills.sh "$HOME/.copilot/skills"
 For a team that wants the skills in one repository only, copy them into
 `.github/skills/`, which Copilot reads as a project folder.
 
+### Install on another machine
+
+```bash
+git clone https://github.com/aaronnoels2010/my-software-factory.git ~/DEV/an-software-factory
+cd ~/DEV/an-software-factory
+scripts/link-skills.sh
+copilot skill list | grep -E "triaging-requests|landing-changes"
+```
+
+The clone holds every skill. The link script fills `~/.claude/skills` and
+`~/.agents/skills`, and Copilot reads both. Update with `git pull`: a symlink
+follows the change, so nothing is relinked unless a skill is new.
+
+Copilot can also register the folder itself, with no symlink:
+
+```bash
+copilot skill add ~/DEV/an-software-factory/skills
+```
+
+On Windows, use Git Bash or WSL for the link script, or skip it and use
+`copilot skill add`, which needs no shell and no symlink. Node is needed only
+for `scripts/check-skills.mjs`; use needs no Node.
+
 Do not edit a skill inside a harness folder. Edit it here; the symlink carries
 the change everywhere.
