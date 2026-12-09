@@ -1,0 +1,23 @@
+// Repo map. Copy this file to .repo-map.jsonc and edit the paths and patterns.
+// Patterns are JavaScript RegExp source strings, applied to one line at a time.
+// A facet with a pattern needs a capture group. Group 1 is the row label.
+{
+  "map": ".repo-map",
+  "code": ["src/**/*.{ts,tsx,js,py,go}", "app/**"],
+  "ignore": ["**/*.test.*", "**/node_modules/**", "vendor/**", "dist/**"],
+  "cap": { "pages": 8, "rows": 200, "aiFiles": 200 },
+  "facets": {
+    "endpoints": {
+      "glob": "src/**/*.ts",
+      "pattern": "@(?:Get|Post|Put|Delete)\\(\\s*['\"]([^'\"]+)"
+    },
+    "services": { "glob": "**/Dockerfile" },
+    "schemas": { "glob": "**/openapi.{yaml,json}" },
+    "skills": { "glob": "skills/*/SKILL.md", "pattern": "^name: (.+)$", "summaryFrom": "description" },
+    "data": { "glob": "**/{migrations,models,schema}/**/*.{sql,ts,py}" }
+  },
+  "synonyms": {
+    "retry": ["backoff", "attempt", "again"],
+    "auth": ["login", "token", "session"]
+  }
+}

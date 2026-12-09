@@ -20,3 +20,11 @@ Format: `YYYY-MM-DD | module | fact in one sentence | path:line`
 2026-12-08 | orchestrating-factory | The rule "never commit runs/" contradicted the evidence gate and the first commit, which already held one run; a finished run record is now committed with its change. | skills/orchestrating-factory/SKILL.md:28
 2026-12-08 | harness-linking | A clean clone plus link-skills.sh on an empty HOME yields 24 skills and 48 links, and the validator passes; the clone is the only install step. | AGENTS.md:86
 2026-12-08 | harness-linking | `copilot skill add <dir>` registers a skill folder with no symlink, which is the Windows path. | AGENTS.md:103
+2026-12-09 | knowledge-mcp | The read-only MCP server answers map and search over knowledge, skills and runs; check mode passes with 2 tools and 24 skills. | scripts/knowledge-mcp.mjs:1
+2026-12-09 | knowledge-mcp | The first map run found four stale Basis pairs across harness-linking, skill-library and validator. | knowledge/modules/skill-library.md:25
+2026-12-09 | harness-linking | OpenCode V2 connects the server from opencode.jsonc under mcp.servers with protocol legacy. | opencode.jsonc:1
+2026-12-09 | knowledge | Four stale Basis pairs were corrected after reading link-skills.sh, check-skills.mjs, skills/README.md and AGENTS.md. | knowledge/modules/validator.md:24
+2026-12-09 | knowledge | skill-library said nothing checked AGENTS.md; check-skills.mjs:84 checks both directions, so the page now names that guard. | knowledge/modules/skill-library.md:20
+2026-12-09 | knowledge-mcp | The server is installed for every OpenCode project from ~/.config/opencode/opencode.json and starts in each project folder. | AGENTS.md:144
+2026-12-09 | skill-library | installing-knowledge-mcp was added and linked into both harness folders; it covers install, use, verify and failures. | skills/installing-knowledge-mcp/SKILL.md:1
+2026-12-09 | repo-map | A pattern scanner plus three search tiers maps a 10k-file repo from one config file; a zero-row facet, an untracked source and a hash mismatch are the three signals that keep it honest. | scripts/repo-map-scan.mjs:1

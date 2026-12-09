@@ -11,6 +11,8 @@ Read a skill file before you do that job. Do not guess its steps.
 | --- | --- |
 | [triaging-requests](skills/triaging-requests/SKILL.md) | A request arrives with no plan, or must start without a person to ask. |
 | [adopting-repos](skills/adopting-repos/SKILL.md) | The factory meets a new repository, or one with its own tooling. |
+| [installing-knowledge-mcp](skills/installing-knowledge-mcp/SKILL.md) | A new harness, computer or session needs the knowledge server, or its tools are missing. |
+| [mapping-repos](skills/mapping-repos/SKILL.md) | A repository needs its first repo map, or the map is partial, stale or has an empty facet. |
 | [scoping-tasks](skills/scoping-tasks/SKILL.md) | A request is vague, large, or has no clear end state. |
 | [ingesting-documents](skills/ingesting-documents/SKILL.md) | Source documents need extraction and precise references. |
 | [deriving-requirements](skills/deriving-requirements/SKILL.md) | Source evidence must become reviewable requirements. |
@@ -20,6 +22,7 @@ Read a skill file before you do that job. Do not guess its steps.
 | [maintaining-workspace-knowledge](skills/maintaining-workspace-knowledge/SKILL.md) | A workspace must be remembered, or the knowledge base is stale. |
 | [planning-work](skills/planning-work/SKILL.md) | A job splits into parts that can run in parallel. |
 | [exploring-codebase](skills/exploring-codebase/SKILL.md) | You must find where behavior lives before you plan. |
+| [navigating-repos](skills/navigating-repos/SKILL.md) | A question asks where code lives, and a repo map exists or the map tools are installed. |
 | [reading-history](skills/reading-history/SKILL.md) | A question asks why code is the way it is. |
 | [researching-sources](skills/researching-sources/SKILL.md) | The answer depends on an outside library, version or standard. |
 | [diagnosing-failures](skills/diagnosing-failures/SKILL.md) | Something is broken and the cause is not known. |
@@ -120,8 +123,67 @@ copilot skill add ~/DEV/an-software-factory/skills
 ```
 
 On Windows, use Git Bash or WSL for the link script, or skip it and use
-`copilot skill add`, which needs no shell and no symlink. Node is needed only
-for `scripts/check-skills.mjs`; use needs no Node.
+`copilot skill add`, which needs no shell and no symlink. Node is needed for
+`scripts/check-skills.mjs`, `scripts/check-run.mjs` and the knowledge server.
 
 Do not edit a skill inside a harness folder. Edit it here; the symlink carries
 the change everywhere.
+
+## Knowledge server
+
+OpenCode connects the knowledge server from `opencode.jsonc` at the repo root:
+
+```bash
+node scripts/knowledge-mcp.mjs --check
+opencode mcp list
+```
+
+The server answers `map` and `search` from `knowledge/`, `skills/` and `runs/`.
+It is read-only and needs no dependency. Any other MCP client starts it with
+`node scripts/knowledge-mcp.mjs` in the repo root. Write the config for that
+client from `opencode.jsonc`, or see
+`runs/20261209-knowledge-mcp/DESIGN.md` for the contract.
+
+Install it once for every OpenCode project. Run this from the factory root:
+
+```bash
+opencode mcp add factory-knowledge --global -- \
+  node "$(pwd -P)/scripts/knowledge-mcp.mjs"
+```
+
+Then add `"cwd": "."` and `"protocol": "legacy"` to that server entry in
+`~/.config/opencode/opencode.json`. The server starts in each project folder, so
+it reads that project's `knowledge/`.
+
+`opencode mcp list` lists servers connected in the current directory. A global
+server can show no entry before the first session there uses it.
+
+## Repo map
+
+`map` and `search` read a repo map when `.repo-map.jsonc` exists at the repo
+root. The map is what makes the server useful on a codebase with no `knowledge/`
+folder, at 10k files or more.
+
+```bash
+node scripts/repo-map-scan.mjs scan     # write the skeleton facet pages
+node scripts/repo-map-scan.mjs verify   # check every Basis hash
+```
+
+In another repo, set `FACTORY` to the factory clone, `cd` to the target repo,
+then run the same file. The scanner maps the folder it runs in, and it needs no
+install:
+
+```bash
+FACTORY=${FACTORY:-$HOME/DEV/an-software-factory}
+cd /path/to/target-repo
+node "$FACTORY/scripts/repo-map-scan.mjs" scan
+```
+
+Write the config from `.repo-map.jsonc.example`. The scan writes structure only.
+A person or an agent fills one summary per row, then runs `verify`. A facet with
+zero rows is a wrong pattern and fails the scan. The pass is bounded by
+`cap.aiFiles`, and `map` reports `partial` when the bound bites.
+
+Skills: [mapping-repos](skills/mapping-repos/SKILL.md) builds the map;
+[navigating-repos](skills/navigating-repos/SKILL.md) uses it. Design:
+`runs/20261209-repo-map/DESIGN.md`.

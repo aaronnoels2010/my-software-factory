@@ -19,4 +19,4 @@ Depended on by: nothing
 - `ln -sfn` replaces an existing symlink silently. If a skill was renamed, the old link stays until `--unlink` runs or the new link overwrites the name.
 - Codex does not read skill folders at all; it reads `AGENTS.md`. Linking does nothing for Codex.
 
-Basis: scripts/link-skills.sh@dcb5325a676a
+Basis: scripts/link-skills.sh@273e317e7dc4

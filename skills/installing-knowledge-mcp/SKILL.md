@@ -1,0 +1,135 @@
+---
+name: installing-knowledge-mcp
+description: Installs and uses the factory knowledge MCP server, with one global config per client, the map and search calls, the self check and the failure cases. Use when a new harness, computer or session needs the server, or when its tools are missing.
+---
+
+# Installing the knowledge MCP
+
+The server is one read-only Node 24 file, `scripts/knowledge-mcp.mjs`. It answers
+`map` and `search` over `knowledge/`, `skills/` and `runs/` in the current repo.
+Markdown stays the truth.
+
+Track this checklist:
+
+```text
+- [ ] 1. Node 24 is present
+- [ ] 2. The script path is absolute
+- [ ] 3. The client config points at the script
+- [ ] 4. The check passes
+- [ ] 5. One session calls map or search
+- [ ] 6. The call returns a result, not an error
+```
+
+## 1. Check the runtime
+
+```bash
+node --version                                  # 24 or later
+node scripts/knowledge-mcp.mjs --check          # in the factory repo
+```
+
+The check exits non-zero on a protocol, search, hash or alias failure. Read the
+first `FAIL` line. Install Node 24 only when `node --version` is below 24.
+
+## 2. Install for one client
+
+One script copy serves the machine. Each client and each user account needs its
+own registration. A client may have an add command, or a config file to edit.
+
+Every registration needs the same three fields:
+
+| Field | Value |
+| --- | --- |
+| command | `node` |
+| argument | the absolute path to `scripts/knowledge-mcp.mjs` |
+| working directory | the project root |
+
+Rules:
+
+- Keep one script copy per machine. Register it once per client and account.
+- Use the absolute script path from the clone. Run the command below from the
+  factory root, so `pwd -P` gives that path.
+- Set the working directory to the project root. The server uses its current
+  directory as the repo root. OpenCode uses the workspace by default; another
+  client may use its home folder or its install folder.
+- If the client probes a newer protocol revision and waits, set the older
+  handshake. OpenCode V2 calls this `"protocol": "legacy"`.
+- If the client has no add command, edit its config file directly with the same
+  three fields.
+- Do not copy the script into the project. Do not add `node_modules`.
+
+Worked example, OpenCode V2 global config at
+`~/.config/opencode/opencode.json`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "factory-knowledge": {
+        "type": "local",
+        "command": ["node", "/absolute/path/to/scripts/knowledge-mcp.mjs"],
+        "cwd": ".",
+        "protocol": "legacy"
+      }
+    }
+  }
+}
+```
+
+The CLI writes the entry. Run this from the factory root:
+
+```bash
+opencode mcp add factory-knowledge --global -- \
+  node "$(pwd -P)/scripts/knowledge-mcp.mjs"
+```
+
+Then add `"cwd": "."` and `"protocol": "legacy"` by hand. For another client,
+use its own add command or config file with the same three fields.
+
+## 3. Verify
+
+1. In the factory repo, run `node scripts/knowledge-mcp.mjs --check`.
+2. Start a fresh session in the project.
+3. Call `map` with `scope: "modules"`. Compare `workspace` with the project
+   folder name. A different name means the working directory is wrong.
+4. Call `search` with a term you know is indexed, such as a module name from
+   `knowledge/MAP.md` or a skill name. Expect a path, a line and a verdict.
+   No hits for a term that is absent is not a failure.
+5. In OpenCode, the list command can show no row before the first session in
+   that folder uses the server. Other clients have their own status command.
+
+## 4. Use
+
+- Call `map` first when you do not know the repo. Scope it to keep the payload
+  small. The default returns the full inventory.
+- Call `search` for "where does X live?". Read the pointer. The page is truth.
+- A `fresh` verdict means the page still matches its cited files.
+- A `stale` or `missing` verdict means fall back to code, then correct the page.
+- The server never writes. Do not wait for it to update a page.
+
+## 5. Failures
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| No tools in the session | Wrong config path, or the client did not reload | Check the path, then reload the client |
+| `map.workspace` is not the project | Working directory is not the project root | Set the working directory |
+| Warning `knowledge: missing folder` | The repo has no `knowledge/` folder | Create it, or accept the warning |
+| `--check` fails | A protocol, search, hash or alias assertion failed | Read the first `FAIL` line |
+| `--check` fails on Node | Node is older than 24 | Install Node 24 |
+| OpenCode list shows nothing | No session in this folder has used the server yet | Start a session and call `map` |
+| Tools appear, then stop | The script path moved | Update the absolute path |
+
+A valid project can have zero skills, zero runs, or no search hits. Empty
+results alone do not indicate a failure.
+
+## Rules
+
+- One script copy serves every project. The project supplies the folder.
+- Markdown is the truth. The server is a reader with a verdict.
+- Never edit the server to fit one repo. Change the page or the config.
+
+## Related
+
+- [adopting-repos](../adopting-repos/SKILL.md) writes the adoption block a new repo needs.
+- [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) keeps the pages and `Basis:` hashes current.
+- [verifying-changes](../verifying-changes/SKILL.md) runs the check after a server change.

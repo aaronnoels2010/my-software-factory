@@ -1,0 +1,1670 @@
+#!/usr/bin/env node
+// Read-only stdio MCP server over knowledge/, skills/, runs/ and the repo map.
+// Usage:
+//   node scripts/knowledge-mcp.mjs           serve on stdin/stdout
+//   node scripts/knowledge-mcp.mjs --check   run the self test
+// Design: runs/20261209-knowledge-mcp/DESIGN.md, runs/20261209-repo-map/DESIGN.md
+
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import crypto from "node:crypto";
+import readline from "node:readline";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const SERVER_NAME = "factory-knowledge";
+const SERVER_VERSION = "1.1.0";
+const SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+const GATES = ["plan", "protection", "evidence", "second-opinion", "report"];
+const SCOPES = ["all", "modules", "decisions", "skills", "runs", "facets"];
+const KINDS = ["page", "skill", "run"];
+const CONFIG_NAME = ".repo-map.jsonc";
+const STOP_WORDS = new Set(
+  "a an and are as at be by do does did for from has have had how in is it its of on or that the this to was were what when where which who why with live lives".split(
+    " "
+  )
+);
+
+const root = process.cwd();
+const rootReal = realpathOrNull(root) || root;
+const cache = new Map();
+
+class RpcError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Files
+
+function realpathOrNull(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+function isInside(base, target) {
+  const rel = path.relative(base, target);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function splitRow(line) {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
+}
+
+function isSeparator(cells) {
+  return cells.length > 0 && cells.every((c) => /^:?-+:?$/.test(c));
+}
+
+function kindOf(rel, rootDir) {
+  const top = rel.split("/")[0];
+  if (top === "knowledge") return "page";
+  if (top === "skills") return "skill";
+  if (top === "runs") return "run";
+  if (rootDir) {
+    const map = mapFolderOf(rootDir);
+    if (map && (rel === map || rel.startsWith(`${map}/`))) return "page";
+  }
+  return "other";
+}
+
+function parseFrontmatter(text) {
+  if (!text.startsWith("---")) return {};
+  const end = text.indexOf("\n---", 3);
+  if (end === -1) return {};
+  const out = {};
+  for (const line of text.slice(3, end).split(/\r?\n/)) {
+    const m = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    if (m) out[m[1]] = m[2].replace(/^["']|["']$/g, "").trim();
+  }
+  return out;
+}
+
+function safeFile(workRoot, rel) {
+  if (typeof rel !== "string" || path.isAbsolute(rel)) return null;
+  const real = realpathOrNull(path.resolve(workRoot, rel));
+  const base = realpathOrNull(workRoot) || workRoot;
+  if (!real || !isInside(base, real)) return null;
+  try {
+    if (!fs.statSync(real).isFile()) return null;
+  } catch {
+    return null;
+  }
+  return real;
+}
+
+function readTextSafe(workRoot, rel) {
+  const real = safeFile(workRoot, rel);
+  if (!real) return null;
+  try {
+    return fs.readFileSync(real, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function parseBasis(text) {
+  const lines = text.split(/\r?\n/);
+  let raw = null;
+  for (const line of lines) if (/^Basis:/i.test(line.trim())) raw = line.trim();
+  if (!raw) return { present: false, line: null, pairs: [] };
+  const body = raw.replace(/^Basis:\s*/i, "").trim();
+  const pairs = body
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const m = entry.match(/^(.+)@([0-9a-fA-F]{12})$/);
+      return m
+        ? { raw: entry, path: m[1], hash: m[2].toLowerCase() }
+        : { raw: entry, path: entry, hash: null };
+    });
+  if (pairs.length === 0) {
+    return { present: true, line: raw, pairs: [{ raw: "(empty Basis line)", path: "", hash: null }] };
+  }
+  return { present: true, line: raw, pairs };
+}
+
+function hashContent(workRoot, content) {
+  const isGit = fs.existsSync(path.join(workRoot, ".git"));
+  const h = isGit
+    ? crypto.createHash("sha1").update(`blob ${content.length}\0`)
+    : crypto.createHash("sha256");
+  return h.update(content).digest("hex");
+}
+
+function basisVerdict(workRoot, pair) {
+  if (!pair.hash || pair.hash.length !== 12) return "missing";
+  const real = safeFile(workRoot, pair.path);
+  if (!real) return "missing";
+  let content;
+  try {
+    content = fs.readFileSync(real);
+  } catch {
+    return "missing";
+  }
+  const computed = hashContent(workRoot, content);
+  return computed.slice(0, 12) === pair.hash ? "fresh" : "stale";
+}
+
+function worstVerdict(rootDir, record) {
+  if (record.kind !== "page" || !record.basisPresent) return "n/a";
+  if (record.basisPairs.length === 0) return "missing";
+  const verdicts = record.basisPairs.map((p) => basisVerdict(rootDir, p));
+  if (verdicts.includes("missing")) return "missing";
+  if (verdicts.includes("stale")) return "stale";
+  return "fresh";
+}
+
+function walk(rootDir, rel, files, warnings, seen, deferred, deferSymlinks) {
+  const abs = path.join(rootDir, rel);
+  const realDir = realpathOrNull(abs);
+  if (!realDir) {
+    warnings.push(`${rel}: cannot resolve folder`);
+    return;
+  }
+  if (seen.has(realDir)) {
+    warnings.push(`${rel}: directory cycle or shared target`);
+    return;
+  }
+  seen.add(realDir);
+
+  let entries;
+  try {
+    entries = fs.readdirSync(abs, { withFileTypes: true });
+  } catch {
+    if (rel) warnings.push(`${rel}: cannot read folder`);
+    return;
+  }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "TO-READ.md") continue;
+    const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+    const childAbs = path.join(rootDir, childRel);
+    const lstat = (() => {
+      try {
+        return fs.lstatSync(childAbs);
+      } catch {
+        return null;
+      }
+    })();
+    if (!lstat) continue;
+
+    let stat = lstat;
+    let linkTarget = null;
+    if (lstat.isSymbolicLink()) {
+      const real = realpathOrNull(childAbs);
+      if (!real || !isInside(realpathOrNull(rootDir) || rootDir, real)) {
+        warnings.push(`${childRel}: symlink leaves the repo root`);
+        continue;
+      }
+      linkTarget = real;
+      stat = (() => {
+        try {
+          return fs.statSync(real);
+        } catch {
+          return null;
+        }
+      })();
+      if (!stat) continue;
+    }
+
+    if (stat.isDirectory()) {
+      if (entry.name.startsWith("_")) continue;
+      if (linkTarget && deferSymlinks) {
+        deferred.push({ rel: childRel, real: linkTarget });
+        continue;
+      }
+      walk(rootDir, childRel, files, warnings, seen, deferred, deferSymlinks);
+    } else if (stat.isFile() && entry.name.endsWith(".md")) {
+      files.push(childRel);
+    }
+  }
+}
+
+function readRecord(rootDir, rel) {
+  const real = safeFile(rootDir, rel);
+  if (!real) return null;
+  let stat;
+  try {
+    stat = fs.statSync(real);
+  } catch {
+    return null;
+  }
+  const key = `${path.resolve(rootDir)}\0${rel}`;
+  const hit = cache.get(key);
+  if (
+    hit &&
+    hit.mtimeMs === stat.mtimeMs &&
+    hit.ctimeMs === stat.ctimeMs &&
+    hit.ino === stat.ino &&
+    hit.size === stat.size
+  ) {
+    return hit.record;
+  }
+
+  let text;
+  try {
+    text = fs.readFileSync(real, "utf8");
+  } catch {
+    return null;
+  }
+  const lines = text.split(/\r?\n/);
+  const headings = [];
+  let title = path.basename(rel, ".md");
+  for (const line of lines) {
+    const m = line.match(/^#+\s+(.+?)\s*$/);
+    if (m) {
+      headings.push(m[1]);
+      if (line.startsWith("# ") && title === path.basename(rel, ".md")) title = m[1];
+    }
+  }
+  const frontmatter = parseFrontmatter(text);
+  const basis = parseBasis(text);
+  const record = {
+    rel,
+    abs: real,
+    kind: kindOf(rel, rootDir),
+    title,
+    headings,
+    frontmatter,
+    description: frontmatter.description || "",
+    text,
+    lines,
+    basisPresent: basis.present,
+    basisLine: basis.line,
+    basisPairs: basis.pairs,
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+  };
+  cache.set(key, {
+    mtimeMs: stat.mtimeMs,
+    ctimeMs: stat.ctimeMs,
+    ino: stat.ino,
+    size: stat.size,
+    record,
+  });
+  return record;
+}
+
+function scan(rootDir, warnings) {
+  const files = [];
+  const seen = new Set();
+  const deferred = [];
+  const base = realpathOrNull(rootDir) || rootDir;
+  // Canonical folders first, so an alias cannot hide the real tree.
+  for (const top of ["skills", "runs", "knowledge"]) {
+    const abs = path.join(rootDir, top);
+    const real = realpathOrNull(abs);
+    if (!real) {
+      if (top === "knowledge") warnings.push("knowledge: missing folder");
+      continue;
+    }
+    if (!isInside(base, real)) {
+      warnings.push(`${top}: leaves the repo root`);
+      continue;
+    }
+    const lstat = (() => {
+      try {
+        return fs.lstatSync(abs);
+      } catch {
+        return null;
+      }
+    })();
+    const stat = (() => {
+      try {
+        return fs.statSync(real);
+      } catch {
+        return null;
+      }
+    })();
+    if (!lstat || !stat) continue;
+    if (lstat.isSymbolicLink()) {
+      if (stat.isDirectory()) deferred.push({ rel: top, real });
+      continue;
+    }
+    if (!stat.isDirectory()) continue;
+    walk(rootDir, top, files, warnings, seen, deferred, true);
+  }
+  // A configured map folder outside the three trees must be indexed too.
+  const mapFolder = mapFolderOf(rootDir);
+  if (mapFolder && !["skills", "runs", "knowledge"].some((top) => mapFolder === top || mapFolder.startsWith(`${top}/`))) {
+    const abs = path.join(rootDir, mapFolder);
+    const real = realpathOrNull(abs);
+    if (!real) {
+      warnings.push(`${mapFolder}: map folder is absent`);
+    } else if (isInside(base, real)) {
+      walk(rootDir, mapFolder, files, warnings, seen, deferred, true);
+    } else {
+      warnings.push(`${mapFolder}: map folder leaves the repo root`);
+    }
+  }
+  // Alias pass: index a symlinked tree only when canonical paths missed it.
+  for (const item of deferred) {
+    const real = realpathOrNull(path.join(rootDir, item.rel));
+    if (!real || seen.has(real)) continue;
+    walk(rootDir, item.rel, files, warnings, seen, deferred, false);
+  }
+
+  const prefix = `${path.resolve(rootDir)}\0`;
+  const present = new Set(files.map((rel) => `${prefix}${rel}`));
+  for (const key of [...cache.keys()]) {
+    if (key.startsWith(prefix) && !present.has(key)) cache.delete(key);
+  }
+
+  const records = [];
+  for (const rel of files) {
+    const record = readRecord(rootDir, rel);
+    if (record) records.push(record);
+    else warnings.push(`${rel}: cannot read file`);
+  }
+  return records;
+}
+
+// ---------------------------------------------------------------------------
+// MAP.md tables
+
+function parseTable(text, expected) {
+  const lines = text.split(/\r?\n/);
+  const first = expected[0];
+  const start = lines.findIndex((line) => {
+    const t = line.trim();
+    if (!t.startsWith("|")) return false;
+    const cells = splitRow(t);
+    return cells.length > 0 && cells[0].toLowerCase() === first.toLowerCase();
+  });
+  if (start === -1) return { error: "header not found" };
+  const header = splitRow(lines[start].trim());
+  if (header.length !== expected.length) {
+    return { error: `header must have ${expected.length} columns` };
+  }
+  for (let i = 0; i < expected.length; i++) {
+    if (header[i].toLowerCase() !== expected[i].toLowerCase()) {
+      return { error: `header column ${i + 1} must be "${expected[i]}"` };
+    }
+  }
+  const sepLine = lines[start + 1] ? lines[start + 1].trim() : "";
+  if (!sepLine.startsWith("|")) return { error: "separator missing" };
+  const sep = splitRow(sepLine);
+  if (sep.length !== header.length || !isSeparator(sep)) {
+    return { error: "separator malformed" };
+  }
+  const rows = [];
+  const bad = [];
+  for (let i = start + 2; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t.startsWith("|")) break;
+    const cells = splitRow(t);
+    if (isSeparator(cells)) continue;
+    if (cells.length !== header.length) {
+      bad.push({ line: i + 1, columns: cells.length });
+      continue;
+    }
+    rows.push(cells);
+  }
+  return { rows, bad };
+}
+
+function field(text, label) {
+  if (!text) return undefined;
+  const line = text
+    .split(/\r?\n/)
+    .find((l) => l.trim().toLowerCase().startsWith(label.toLowerCase() + ":"));
+  return line ? line.slice(line.indexOf(":") + 1).trim() : undefined;
+}
+
+function stripTicks(value) {
+  return (value || "").replace(/`/g, "").trim();
+}
+
+function mapModules(mapText, warnings) {
+  if (mapText === null) {
+    warnings.push("knowledge/MAP.md: missing");
+    return [];
+  }
+  const table = parseTable(mapText, ["Module", "Owns", "Entry point", "Page"]);
+  if (table.error) {
+    warnings.push(`knowledge/MAP.md: module table ${table.error}`);
+    return [];
+  }
+  for (const row of table.bad) {
+    warnings.push(`knowledge/MAP.md: module row at line ${row.line} has ${row.columns} columns`);
+  }
+  return table.rows.map((cells) => {
+    const page = stripTicks(cells[3]);
+    return {
+      name: cells[0],
+      entry: stripTicks(cells[2]),
+      page: page.startsWith("knowledge/") ? page : `knowledge/${page}`,
+    };
+  });
+}
+
+function mapDecisions(mapText, warnings) {
+  if (mapText === null) return [];
+  const table = parseTable(mapText, ["Id", "Decision", "Status"]);
+  if (table.error) {
+    warnings.push(`knowledge/MAP.md: decision table ${table.error}`);
+    return [];
+  }
+  for (const row of table.bad) {
+    warnings.push(`knowledge/MAP.md: decision row at line ${row.line} has ${row.columns} columns`);
+  }
+  return table.rows.map((cells) => ({ id: cells[0], title: cells[1], status: cells[2] }));
+}
+
+function mapSkills(records) {
+  return records
+    .filter((r) => /^skills\/[^/]+\/SKILL\.md$/.test(r.rel))
+    .map((r) => {
+      const folder = r.rel.split("/")[1];
+      const description = r.description || "";
+      const at = description.search(/use when/i);
+      return {
+        name: r.frontmatter.name || folder,
+        trigger: at >= 0 ? description.slice(at).trim() : description,
+      };
+    });
+}
+
+function parseGates(runText) {
+  return (runText || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("|"))
+    .map(splitRow)
+    .filter((cells) => cells.length >= 3 && GATES.includes(cells[0].toLowerCase()))
+    .map((cells) => ({
+      gate: cells[0].toLowerCase(),
+      result: (cells[1] || "").toLowerCase(),
+      evidence: cells[2],
+    }));
+}
+
+function mapRuns(rootDir, warnings) {
+  const dir = path.join(rootDir, "runs");
+  const real = realpathOrNull(dir);
+  const base = realpathOrNull(rootDir) || rootDir;
+  if (!real || !isInside(base, real)) return [];
+  let entries;
+  try {
+    entries = fs.readdirSync(real, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const runs = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory() || entry.name.startsWith("_")) continue;
+    const base = `runs/${entry.name}`;
+    const brief = readTextSafe(rootDir, `${base}/BRIEF.md`);
+    const run = readTextSafe(rootDir, `${base}/RUN.md`);
+    if (brief === null && run === null) continue;
+    const byGate = new Map();
+    for (const gate of parseGates(run)) byGate.set(gate.gate, gate);
+    const passed = [...byGate.values()].filter((g) => g.result === "pass").length;
+    const complete = GATES.every((name) => byGate.get(name)?.result === "pass");
+    runs.push({
+      id: entry.name,
+      type: field(brief || "", "Type") || "unknown",
+      level: field(brief || "", "Level") || "unknown",
+      status: complete ? "done" : "open",
+      gates: `${passed}/${GATES.length}`,
+    });
+  }
+  return runs;
+}
+
+function buildMap(workRoot, scope = "all") {
+  const warnings = [];
+  const records = scan(workRoot, warnings);
+  const mapText = readTextSafe(workRoot, "knowledge/MAP.md");
+  const result = { workspace: path.basename(workRoot) };
+
+  const modules = mapModules(mapText, warnings);
+  const decisions = mapDecisions(mapText, warnings);
+  const skills = mapSkills(records);
+  const runs = mapRuns(workRoot, warnings);
+  const stale = [];
+  for (const record of records) {
+    if (record.kind !== "page") continue;
+    for (const pair of record.basisPairs) {
+      const verdict = basisVerdict(workRoot, pair);
+      if (verdict !== "fresh") stale.push({ page: record.rel, basis: pair.raw, verdict });
+    }
+  }
+
+  if (scope === "all" || scope === "modules") result.modules = modules;
+  if (scope === "all" || scope === "decisions") result.decisions = decisions;
+  if (scope === "all" || scope === "skills") result.skills = skills;
+  if (scope === "all" || scope === "runs") result.runs = runs;
+  const config = loadMapConfig(workRoot);
+  if (config && (scope === "all" || scope === "facets")) {
+    const { facets, partial } = mapFacets(workRoot, config, warnings);
+    if (facets) result.facets = facets;
+    result.partial = partial;
+  }
+  const fault = mapConfigFault(workRoot);
+  if (fault) warnings.push(fault);
+  result.stale = stale;
+  result.warnings = warnings;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Search
+
+function tokenize(query) {
+  return [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((t) => t.length >= 2 && !STOP_WORDS.has(t))
+    ),
+  ];
+}
+
+function termCount(text, terms) {
+  if (!text) return 0;
+  const lower = text.toLowerCase();
+  let n = 0;
+  for (const term of terms) if (lower.includes(term)) n++;
+  return n;
+}
+
+function scoreRecord(record, query, base, extra) {
+  const weigh = (text, factor) =>
+    termCount(text, base) * factor + termCount(text, extra) * factor * 0.25;
+  let score = 0;
+  score += weigh(record.title, 5);
+  score += weigh(record.rel, 4);
+  score += weigh(record.headings.join(" "), 3);
+  score += weigh(record.description, 3);
+  score += weigh(record.text, 1);
+  if (record.text.toLowerCase().includes(query.toLowerCase())) score += 6;
+  return score;
+}
+
+function frontmatterEnd(record) {
+  if (!record.text.startsWith("---")) return 0;
+  const close = record.lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  return close === -1 ? 0 : close + 1;
+}
+
+function bestLine(record, terms, extra = []) {
+  const metadata = frontmatterEnd(record);
+  const scan = (words) => {
+    if (words.length === 0) return null;
+    let best = null;
+    record.lines.forEach((text, index) => {
+      const trimmed = text.trim();
+      if (!trimmed || trimmed === "---") return;
+      let hits = termCount(text, words);
+      if (hits > 0 && index >= metadata) hits *= 2;
+      if (hits > 0 && (!best || hits > best.hits)) best = { line: index + 1, text, hits };
+    });
+    return best;
+  };
+  const hit = scan(terms) || scan(extra);
+  if (hit) return { line: hit.line, text: hit.text.trim().slice(0, 240) };
+  const first = record.lines.findIndex((line, index) => index >= metadata && line.trim() && line.trim() !== "---");
+  const at = first === -1 ? 0 : first;
+  return { line: at + 1, text: (record.lines[at] || "").trim().slice(0, 240) };
+}
+
+function searchRepo(workRoot, query, kind, limit, terms) {
+  const warnings = [];
+  const records = scan(workRoot, warnings);
+  const base = terms ? terms.base : tokenize(query);
+  const extra = terms ? terms.extra : [];
+  const scored = [];
+  for (const record of records) {
+    if (kind && record.kind !== kind) continue;
+    const score = scoreRecord(record, query, base, extra);
+    if (score <= 0) continue;
+    scored.push({ record, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.record.rel.localeCompare(b.record.rel));
+  const results = scored.slice(0, limit).map(({ record, score }) => {
+    const line = bestLine(record, base, extra);
+    return {
+      path: record.rel,
+      kind: record.kind,
+      title: record.title,
+      line: line.line,
+      text: line.text,
+      verdict: worstVerdict(workRoot, record),
+      score: Math.round(score * 10) / 10,
+    };
+  });
+  if (results.length === 0) {
+    return {
+      results,
+      warnings,
+      hint:
+        "No page, skill or run matched. Search the repo with `rg`, or add a knowledge page when the answer is missing.",
+    };
+  }
+  return { results, warnings };
+}
+
+// ---------------------------------------------------------------------------
+// Repo map
+
+function stripJsonc(text) {
+  let out = "";
+  let i = 0;
+  let inString = false;
+  let escaped = false;
+  while (i < text.length) {
+    const c = text[i];
+    const n = text[i + 1];
+    if (inString) {
+      out += c;
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+      i += 1;
+      continue;
+    }
+    if (c === '"') {
+      inString = true;
+      out += c;
+      i += 1;
+      continue;
+    }
+    if (c === "/" && n === "/") {
+      while (i < text.length && text[i] !== "\n") i += 1;
+      continue;
+    }
+    if (c === "/" && n === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i += 1;
+      i += 2;
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
+
+function globToRegExp(glob) {
+  const escape = (c) => (/[.*+?^${}()|[\]\\]/.test(c) ? `\\${c}` : c);
+  let source = glob.endsWith("/") ? `${glob}**` : glob;
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const c = source[i];
+    if (c === "*" && source[i + 1] === "*") {
+      if (source[i + 2] === "/") {
+        out += "(?:.*/)?";
+        i += 3;
+        continue;
+      }
+      out += ".*";
+      i += 2;
+      continue;
+    }
+    if (c === "*") {
+      out += "[^/]*";
+      i += 1;
+      continue;
+    }
+    if (c === "?") {
+      out += "[^/]";
+      i += 1;
+      continue;
+    }
+    if (c === "[") {
+      const end = source.indexOf("]", i);
+      if (end !== -1) {
+        let body = source.slice(i + 1, end);
+        const negated = body.startsWith("!") || body.startsWith("^");
+        if (negated) body = body.slice(1);
+        out += `[${negated ? "^" : ""}${body.replace(/\\/g, "\\\\").replace(/\]/g, "\\]")}]`;
+        i = end + 1;
+        continue;
+      }
+    }
+    if (c === "{") {
+      const end = source.indexOf("}", i);
+      if (end !== -1) {
+        out += `(?:${source.slice(i + 1, end).split(",").map((p) => p.split("").map(escape).join("")).join("|")})`;
+        i = end + 1;
+        continue;
+      }
+    }
+    out += escape(c);
+    i += 1;
+  }
+  return new RegExp(`^${out}$`);
+}
+
+const compileGlobs = (globs) => globs.map((glob) => globToRegExp(glob));
+
+const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+const mapFolderCache = new Map();
+
+function mapFolderOf(workRoot) {
+  const at = path.join(workRoot, CONFIG_NAME);
+  let stamp = "missing";
+  try {
+    const stat = fs.statSync(at);
+    stamp = `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    stamp = "missing";
+  }
+  const entry = mapFolderCache.get(workRoot);
+  if (entry && entry.stamp === stamp) return entry.map;
+  const config = loadMapConfig(workRoot);
+  const map = config ? config.map : null;
+  mapFolderCache.set(workRoot, { stamp, map });
+  return map;
+}
+
+function mapConfigFault(workRoot) {
+  const at = path.join(workRoot, CONFIG_NAME);
+  if (!fs.existsSync(at)) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(stripJsonc(fs.readFileSync(at, "utf8")));
+  } catch (error) {
+    return `${CONFIG_NAME}: ${error.message}`;
+  }
+  if (!isPlainObject(parsed)) return `${CONFIG_NAME}: must hold one JSON object`;
+  if (!Array.isArray(parsed.code) || parsed.code.length === 0) return `${CONFIG_NAME}: "code" must be a non-empty array`;
+  if (parsed.code.some((g) => typeof g !== "string")) return `${CONFIG_NAME}: "code" must hold glob strings`;
+  if (parsed.ignore !== undefined && !Array.isArray(parsed.ignore)) return `${CONFIG_NAME}: "ignore" must be an array`;
+  if (parsed.cap !== undefined && !isPlainObject(parsed.cap)) return `${CONFIG_NAME}: "cap" must be an object`;
+  if (parsed.facets !== undefined && !isPlainObject(parsed.facets)) return `${CONFIG_NAME}: "facets" must be an object`;
+  if (parsed.synonyms !== undefined && !isPlainObject(parsed.synonyms)) {
+    return `${CONFIG_NAME}: "synonyms" must be an object`;
+  }
+  for (const [key, value] of Object.entries(parsed.synonyms || {})) {
+    if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+      return `${CONFIG_NAME}: synonym "${key}" must be an array of strings`;
+    }
+  }
+  if (parsed.map !== undefined && typeof parsed.map !== "string") return `${CONFIG_NAME}: "map" must be a string`;
+  return null;
+}
+
+function loadMapConfig(workRoot) {
+  if (mapConfigFault(workRoot)) return null;
+  const at = path.join(workRoot, CONFIG_NAME);
+  if (!fs.existsSync(at)) return null;
+  const parsed = JSON.parse(stripJsonc(fs.readFileSync(at, "utf8")));
+  return {
+    map: parsed.map || ".repo-map",
+    code: parsed.code,
+    ignore: [
+      "**/.git/**",
+      "**/node_modules/**",
+      "**/vendor/**",
+      "**/dist/**",
+      "**/build/**",
+      "**/.repo-map/**",
+      ...(parsed.ignore || []),
+    ],
+    cap: { pages: 8, rows: 200, aiFiles: 200, ...(parsed.cap || {}) },
+    facets: parsed.facets || {},
+    synonyms: parsed.synonyms || {},
+  };
+}
+
+function countTableRows(text) {
+  let n = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith("|")) continue;
+    const cells = splitRow(line);
+    if (cells.length < 3) continue;
+    if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+    if (cells[0].toLowerCase() === "location") continue;
+    if (cells[0] === "-") continue;
+    n += 1;
+  }
+  return n;
+}
+
+function mapFacets(workRoot, config, warnings) {
+  if (!config) return { partial: false };
+  const facets = [];
+  for (const name of Object.keys(config.facets)) {
+    const rel = `${config.map}/${name}.md`;
+    const text = readTextSafe(workRoot, rel);
+    if (text === null) {
+      warnings.push(`${rel}: no facet page - run the repo map scan`);
+      continue;
+    }
+    const basis = parseBasis(text);
+    const verdicts = basis.pairs.map((pair) => basisVerdict(workRoot, pair));
+    const verdict =
+      verdicts.length === 0
+        ? "missing"
+        : verdicts.includes("missing")
+          ? "missing"
+          : verdicts.includes("stale")
+            ? "stale"
+            : "fresh";
+    facets.push({ name, page: rel, rows: countTableRows(text), verdict });
+    if (countTableRows(text) === 0) warnings.push(`${rel}: the facet page has 0 rows - run the repo map scan`);
+  }
+  const todo = readTextSafe(workRoot, `${config.map}/TO-READ.md`) || "";
+  const m = todo.match(/Files:\s*(\d+)\s+of\s+(\d+)/);
+  return { facets, partial: Boolean(m) && Number(m[1]) < Number(m[2]) };
+}
+
+function walkCode(workRoot, config) {
+  const ignore = compileGlobs(config.ignore);
+  const include = compileGlobs(config.code);
+  const out = [];
+  const visit = (rel) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(path.join(workRoot, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (ignore.some((re) => re.test(child) || re.test(`${child}/x`))) continue;
+        visit(child);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (ignore.some((re) => re.test(child))) continue;
+      if (!include.some((re) => re.test(child))) continue;
+      out.push(child);
+    }
+  };
+  visit("");
+  return out.sort();
+}
+
+function queryTerms(query, config) {
+  const base = tokenize(query);
+  const extra = new Set();
+  if (config) {
+    for (const term of base) {
+      for (const synonym of config.synonyms[term] || []) {
+        for (const part of tokenize(synonym)) if (!base.includes(part)) extra.add(part);
+      }
+    }
+  }
+  return { base, extra: [...extra] };
+}
+
+function nameTerms(rel) {
+  return rel
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2);
+}
+
+function searchNames(workRoot, config, terms, query, limit) {
+  const scored = [];
+  for (const rel of walkCode(workRoot, config)) {
+    const parts = nameTerms(rel);
+    let hits = 0;
+    for (const term of terms) {
+      if (parts.some((p) => p.includes(term) || term.includes(p))) hits += 1;
+    }
+    if (hits === 0) continue;
+    let score = hits * 3;
+    if (rel.toLowerCase().includes(query.toLowerCase())) score += 6;
+    scored.push({ rel, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.rel.localeCompare(b.rel));
+  return scored.slice(0, limit).map(({ rel, score }) => ({
+    path: rel,
+    kind: "code",
+    title: rel.split("/").pop(),
+    line: 0,
+    text: rel,
+    verdict: "n/a",
+    score,
+    tier: 1,
+  }));
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function searchBodies(workRoot, config, terms, limit) {
+  if (!config || terms.length === 0) return { results: [], truncated: false };
+  const include = compileGlobs(config.code);
+  const ignore = compileGlobs(config.ignore);
+  const pattern = terms.map(escapeRegex).join("|");
+  const args = ["--json", "-i", "-m", "1", "--no-messages"];
+  for (const glob of config.code) args.push("-g", glob);
+  for (const glob of config.ignore) args.push("-g", `!${glob}`);
+  args.push("-e", pattern, ".");
+  const rg = spawnSync("rg", args, { cwd: workRoot, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const results = [];
+  if (!rg.error && (rg.status === 0 || rg.status === 1)) {
+    const files = new Set();
+    let bytes = 0;
+    let truncated = false;
+    for (const line of (rg.stdout || "").split(/\r?\n/)) {
+      if (!line) continue;
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (event.type !== "match") continue;
+      const rel = path
+        .relative(workRoot, path.resolve(workRoot, event.data.path.text))
+        .split(path.sep)
+        .join("/");
+      if (!include.some((re) => re.test(rel))) continue;
+      if (ignore.some((re) => re.test(rel))) continue;
+      files.add(rel);
+      bytes += (event.data.lines.text || "").length;
+      if (files.size > config.cap.aiFiles || bytes > 30 * 1024 * 1024) {
+        truncated = true;
+        break;
+      }
+      results.push(bodyResult(rel, event.data.line_number, (event.data.lines.text || "").trim()));
+      if (results.length >= limit) break;
+    }
+    return { results, truncated };
+  }
+  const files = walkCode(workRoot, config);
+  let truncated = files.length > config.cap.aiFiles;
+  let bytes = 0;
+  for (const rel of files.slice(0, config.cap.aiFiles)) {
+    if (results.length >= limit) break;
+    if (bytes > 30 * 1024 * 1024) {
+      truncated = true;
+      break;
+    }
+    let text;
+    try {
+      text = fs.readFileSync(path.join(workRoot, rel), "utf8");
+    } catch {
+      continue;
+    }
+    bytes += text.length;
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!terms.some((term) => lines[i].toLowerCase().includes(term))) continue;
+      results.push(bodyResult(rel, i + 1, lines[i].trim()));
+      break;
+    }
+  }
+  return { results, truncated };
+}
+
+function bodyResult(rel, line, text) {
+  return {
+    path: rel,
+    kind: "code",
+    title: rel.split("/").pop(),
+    line,
+    text: text.slice(0, 240),
+    verdict: "n/a",
+    score: 2,
+    tier: 2,
+  };
+}
+
+function searchTiered(workRoot, query, kind, limit, forcedTier) {
+  const fault = mapConfigFault(workRoot);
+  const config = fault ? null : loadMapConfig(workRoot);
+  const { base, extra } = queryTerms(query, config);
+  const terms = [...base, ...extra];
+  const mode = forcedTier === undefined ? "auto" : String(forcedTier);
+  const results = [];
+  const warnings = [];
+  if (fault) warnings.push(fault);
+  let tier = 0;
+  let truncated = false;
+  let hint;
+
+  if (mode === "auto" || mode === "0") {
+    const pageReply = searchRepo(workRoot, query, kind, limit, { base, extra });
+    warnings.push(...pageReply.warnings);
+    results.push(...pageReply.results.map((result) => ({ ...result, tier: 0 })));
+    hint = pageReply.hint;
+  }
+
+  if (config && !kind && terms.length && limit - results.length > 0) {
+    if (mode === "1" || (mode === "auto" && results.length === 0)) {
+      tier = Math.max(tier, 1);
+      results.push(...searchNames(workRoot, config, terms, query, limit - results.length));
+    }
+  }
+
+  const wantsBodies =
+    mode === "2" || (mode === "auto" && results.length === 0 && config && !kind && terms.length > 0);
+  if (wantsBodies && limit - results.length > 0) {
+    tier = 2;
+    const bodies = searchBodies(workRoot, config, terms, limit - results.length);
+    results.push(...bodies.results);
+    truncated = bodies.truncated;
+  }
+
+  const seen = new Set();
+  const merged = results.filter((result) => {
+    if (seen.has(result.path)) return false;
+    seen.add(result.path);
+    return true;
+  });
+  const reply = { results: merged.slice(0, limit), tier, warnings };
+  if (truncated) reply.truncated = true;
+  if (reply.results.length === 0) {
+    reply.hint =
+      hint ||
+      "No page, skill, run or code name matched. Search the repo with `rg`, or add a knowledge page when the answer is missing.";
+  }
+  return reply;
+}
+
+// ---------------------------------------------------------------------------
+// Tools
+
+const TOOLS = [
+  {
+    name: "map",
+    description:
+      "Orient in this repo. Returns modules, decisions, skills, runs, repo-map facets and stale pages as pointers and counts, not page bodies.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: SCOPES, description: 'Limit the groups. Default "all".' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "search",
+    description:
+      "Answer where a behavior lives. Tier 0 ranks knowledge pages, skills and runs. Tier 1 matches code paths and names. Tier 2 reads code bodies when the first tiers miss. Each hit is marked fresh, stale or missing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 2 },
+        kind: { type: "string", enum: KINDS, description: "Limit tier 0 to one record kind." },
+        limit: { type: "integer", minimum: 1, maximum: 10, default: 5 },
+        tier: { type: "integer", enum: [0, 1, 2], description: "Force a search tier. Omit to let the server choose." },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+];
+
+function asObject(value, name) {
+  if (value === undefined) return {};
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new RpcError(-32602, `"${name}" must be an object`);
+  }
+  return value;
+}
+
+function rejectUnknown(args, allowed) {
+  for (const key of Object.keys(args)) {
+    if (!allowed.includes(key)) throw new RpcError(-32602, `unknown argument "${key}"`);
+  }
+}
+
+function requireString(value, name, min = 1) {
+  if (typeof value !== "string" || value.trim().length < min) {
+    throw new RpcError(-32602, `"${name}" must be a string of at least ${min} character(s)`);
+  }
+  return value.trim();
+}
+
+function toolMap(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["scope"]);
+  const scope = args.scope === undefined ? "all" : args.scope;
+  if (!SCOPES.includes(scope)) {
+    throw new RpcError(-32602, `"scope" must be one of ${SCOPES.join(", ")}`);
+  }
+  return buildMap(root, scope);
+}
+
+function toolSearch(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["query", "kind", "limit", "tier"]);
+  const query = requireString(args.query, "query", 2);
+  const kind = args.kind;
+  if (kind !== undefined && !KINDS.includes(kind)) {
+    throw new RpcError(-32602, `"kind" must be one of ${KINDS.join(", ")}`);
+  }
+  const limit = args.limit === undefined ? 5 : args.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
+    throw new RpcError(-32602, '"limit" must be an integer from 1 to 10');
+  }
+  const tier = args.tier;
+  if (tier !== undefined && ![0, 1, 2].includes(tier)) {
+    throw new RpcError(-32602, '"tier" must be 0, 1 or 2');
+  }
+  return searchTiered(root, query, kind, limit, tier);
+}
+
+function callTool(name, input = {}) {
+  const args = asObject(input, "arguments");
+  if (name === "map") return toolMap(args);
+  if (name === "search") return toolSearch(args);
+  throw new RpcError(-32601, `unknown tool: ${name}`);
+}
+
+// ---------------------------------------------------------------------------
+// Protocol
+
+function reply(id, result) {
+  return { jsonrpc: "2.0", id, result };
+}
+
+function failure(id, code, message) {
+  return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+function handle(message) {
+  if (!message || typeof message !== "object" || Array.isArray(message) || message.jsonrpc !== "2.0") {
+    return failure(null, -32600, "invalid request");
+  }
+  if (!("id" in message)) {
+    if (typeof message.method !== "string" || message.method.length === 0) {
+      return failure(null, -32600, "method must be a non-empty string");
+    }
+    return null;
+  }
+  const id = message.id;
+  if (!(typeof id === "string" || typeof id === "number")) {
+    return failure(null, -32600, "id must be a string or a number");
+  }
+  if (typeof message.method !== "string" || message.method.length === 0) {
+    return failure(id, -32600, "method must be a non-empty string");
+  }
+  let params;
+  try {
+    params = asObject(message.params, "params");
+  } catch (error) {
+    return failure(id, error.code, error.message);
+  }
+  const method = message.method;
+
+  if (method === "initialize") {
+    if (typeof params.protocolVersion !== "string") {
+      return failure(id, -32602, '"protocolVersion" must be a string');
+    }
+    if (
+      params.capabilities === null ||
+      typeof params.capabilities !== "object" ||
+      Array.isArray(params.capabilities)
+    ) {
+      return failure(id, -32602, '"capabilities" must be an object');
+    }
+    const info = params.clientInfo;
+    if (
+      !info ||
+      typeof info !== "object" ||
+      Array.isArray(info) ||
+      typeof info.name !== "string" ||
+      typeof info.version !== "string"
+    ) {
+      return failure(id, -32602, '"clientInfo" must hold name and version strings');
+    }
+    const requested = params.protocolVersion;
+    const protocolVersion = SUPPORTED_PROTOCOLS.includes(requested)
+      ? requested
+      : SUPPORTED_PROTOCOLS[SUPPORTED_PROTOCOLS.length - 1];
+    return reply(id, {
+      protocolVersion,
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
+      instructions:
+        "Use factory-knowledge map to orient, then search to find where a behavior lives. Markdown in knowledge/ is the truth.",
+    });
+  }
+  if (method === "ping") return reply(id, {});
+  if (method === "tools/list") return reply(id, { tools: TOOLS });
+  if (method === "tools/call") {
+    try {
+      const name = params.name;
+      if (typeof name !== "string") throw new RpcError(-32602, '"name" must be a string');
+      const payload = callTool(name, params.arguments);
+      return reply(id, { content: [{ type: "text", text: JSON.stringify(payload) }] });
+    } catch (error) {
+      if (error instanceof RpcError) return failure(id, error.code, error.message);
+      return failure(id, -32603, `internal error: ${error.message}`);
+    }
+  }
+  return failure(id, -32601, `unknown method: ${method}`);
+}
+
+async function serve() {
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      process.stdout.write(JSON.stringify(failure(null, -32700, "parse error")) + "\n");
+      continue;
+    }
+    let response;
+    try {
+      response = handle(message);
+    } catch (error) {
+      const id = message && typeof message === "object" && "id" in message ? message.id : null;
+      response = failure(id, error.code || -32603, error.message || "internal error");
+    }
+    if (response) process.stdout.write(JSON.stringify(response) + "\n");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Check mode
+
+function failCheck(message) {
+  console.error(`check-knowledge-mcp: FAIL - ${message}`);
+  process.exit(1);
+}
+
+function must(condition, message) {
+  if (!condition) failCheck(message);
+}
+
+function probeProtocol(file) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [file, "--serve"], {
+      cwd: root,
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    const rl = readline.createInterface({ input: child.stdout });
+    const replies = [];
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error("protocol probe timed out"));
+    }, 5000);
+    rl.on("line", (line) => {
+      try {
+        replies.push(JSON.parse(line));
+      } catch {
+        clearTimeout(timer);
+        child.kill();
+        reject(new Error("protocol probe got a non-JSON line"));
+        return;
+      }
+      if (replies.length === 1) {
+        child.stdin.write(
+          JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\n"
+        );
+      } else {
+        clearTimeout(timer);
+        child.kill();
+        resolve(replies);
+      }
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "check", version: "1" },
+        },
+      }) + "\n"
+    );
+  });
+}
+
+async function runCheck() {
+  const file = fileURLToPath(import.meta.url);
+  const replies = await probeProtocol(file).catch((error) => failCheck(`protocol: ${error.message}`));
+  must(replies[0].result?.serverInfo?.name === SERVER_NAME, "protocol: initialize failed");
+  const names = (replies[1].result?.tools || []).map((t) => t.name).sort();
+  must(names.join(",") === "map,search", `protocol: tools/list returned ${names.join(",") || "0 tools"}`);
+
+  const badParams = handle({ jsonrpc: "2.0", id: 9, method: "initialize", params: null });
+  must(badParams.error?.code === -32602, "protocol: null params must return -32602");
+  const pingAfter = handle({ jsonrpc: "2.0", id: 10, method: "ping" });
+  must(pingAfter.result && !pingAfter.error, "protocol: a ping after an error must succeed");
+  const badId = handle({ jsonrpc: "2.0", id: {}, method: "ping" });
+  must(badId.error?.code === -32600, "protocol: an object id must return -32600");
+  const noMethod = handle({ jsonrpc: "2.0", id: 11 });
+  must(noMethod.error?.code === -32600, "protocol: a missing method must return -32600");
+  const emptyInit = handle({ jsonrpc: "2.0", id: 12, method: "initialize", params: {} });
+  must(emptyInit.error?.code === -32602, "protocol: empty initialize params must return -32602");
+  const nullId = handle({ jsonrpc: "2.0", id: null, method: "ping" });
+  must(nullId.error?.code === -32600, "protocol: a null id must return -32600");
+  const noIdNoMethod = handle({ jsonrpc: "2.0" });
+  must(noIdNoMethod.error?.code === -32600, "protocol: a message with no id and no method must return -32600");
+
+  const map = buildMap(root);
+  must(map.modules.length >= 3, `map: expected >=3 modules, got ${map.modules.length}`);
+  must(map.decisions.length >= 4, `map: expected >=4 decisions, got ${map.decisions.length}`);
+  must(map.skills.length >= 24, `map: expected at least 24 skills, got ${map.skills.length}`);
+  must(
+    map.skills.some((s) => s.name === "orchestrating-factory"),
+    "map: the orchestrating-factory skill is missing"
+  );
+  must(map.runs.length >= 1, "map: expected >=1 run");
+  must(Array.isArray(map.stale), "map: stale must be an array");
+  must(
+    map.stale.every(
+      (s) =>
+        typeof s.page === "string" &&
+        typeof s.basis === "string" &&
+        ["stale", "missing"].includes(s.verdict)
+    ),
+    "map: each stale entry needs page, basis and a stale or missing verdict"
+  );
+  must(
+    !map.skills.some((s) => s.name.includes("template")),
+    "map: _template must be absent"
+  );
+
+  const facetMap = buildMap(root, "facets");
+  must(Array.isArray(facetMap.facets), "map: facets must be an array when a repo map exists");
+  must(facetMap.facets.length >= 2, `map: expected >=2 facets, got ${facetMap.facets.length}`);
+  must(
+    facetMap.facets.every((f) => typeof f.rows === "number" && ["fresh", "stale", "missing"].includes(f.verdict)),
+    "map: each facet needs rows and a fresh, stale or missing verdict"
+  );
+  must(typeof facetMap.partial === "boolean", "map: partial must be a boolean");
+  must(!("skills" in facetMap), "map: scope facets must omit the other groups");
+
+  const tierOne = searchTiered(root, "repo-map-scan", undefined, 5, 1);
+  must(
+    tierOne.results.some((r) => r.path === "scripts/repo-map-scan.mjs" && r.tier === 1),
+    `search: tier 1 missed the scanner by name, got ${tierOne.results.map((r) => r.path).join(",") || "nothing"}`
+  );
+  const tierTwo = searchTiered(root, "hashContent", undefined, 5, 2);
+  must(
+    tierTwo.results.some((r) => r.path === "scripts/knowledge-mcp.mjs" && r.tier === 2),
+    `search: tier 2 missed a body match, got ${tierTwo.results.map((r) => r.path).join(",") || "nothing"}`
+  );
+
+  const plainRoot = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-nomap-"));
+  try {
+    const noMap = buildMap(plainRoot, "facets");
+    must(noMap.facets === undefined, "map: no config must omit facets");
+    must(noMap.partial === undefined, "map: no config must omit partial");
+
+    // A config created after the first call must be seen by the running server.
+    fs.mkdirSync(path.join(plainRoot, "src"), { recursive: true });
+    fs.writeFileSync(path.join(plainRoot, "src", "a.ts"), "export const x = 1;\n");
+    fs.mkdirSync(path.join(plainRoot, "docs-map"), { recursive: true });
+    fs.writeFileSync(
+      path.join(plainRoot, "docs-map", "endpoints.md"),
+      "# Endpoints\n\n| Location | Match | What it does |\n| --- | --- | --- |\n| src/a.ts:1 | x | has a value |\n\nBasis: src/a.ts@000000000000\n"
+    );
+    fs.writeFileSync(path.join(plainRoot, CONFIG_NAME), JSON.stringify({ map: "docs-map", code: ["src/**"], facets: { endpoints: { glob: "src/**" } } }));
+    const late = buildMap(plainRoot, "facets");
+    must(Array.isArray(late.facets), "map: a config created after the first call must be seen");
+    must(late.facets[0].rows === 1, `map: the late map page has ${late.facets[0]?.rows} rows`);
+    const lateSearch = searchTiered(plainRoot, "has a value", undefined, 3);
+    must(
+      lateSearch.results.some((r) => r.path === "docs-map/endpoints.md" && r.tier === 0),
+      "search: tier 0 missed a map folder created after the first call"
+    );
+  } finally {
+    fs.rmSync(plainRoot, { recursive: true, force: true });
+  }
+
+  const codeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-code-"));
+  try {
+    fs.mkdirSync(path.join(codeRoot, "src"), { recursive: true });
+    fs.mkdirSync(path.join(codeRoot, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(codeRoot, "src", "a.ts"), "export const zqxmark = 1;\n");
+    fs.writeFileSync(path.join(codeRoot, "docs", "note.md"), "zqxmark is written here\n");
+    fs.writeFileSync(path.join(codeRoot, CONFIG_NAME), JSON.stringify({ code: ["src/**"], facets: {} }));
+    const bodies = searchTiered(codeRoot, "zqxmark", undefined, 5, 2);
+    must(
+      bodies.results.every((r) => r.path.startsWith("src/")),
+      `search: tier 2 read past code: ${bodies.results.map((r) => r.path).join(",") || "nothing"}`
+    );
+    must(bodies.results.some((r) => r.path === "src/a.ts"), "search: tier 2 missed a code hit");
+    must(bodies.tier === 2, `search: tier 2 reported ${bodies.tier}`);
+
+    fs.writeFileSync(path.join(codeRoot, CONFIG_NAME), "{ oops");
+    const broken = searchTiered(codeRoot, "zqxmark", undefined, 5, 2);
+    must(broken.warnings.some((w) => w.includes(CONFIG_NAME)), "search: a broken config must warn");
+    must(broken.tier === 2, `search: a forced tier must be reported, got ${broken.tier}`);
+    const brokenMap = buildMap(codeRoot, "facets");
+    must(
+      brokenMap.warnings.some((w) => w.includes(CONFIG_NAME)),
+      "map: a broken config must warn"
+    );
+
+    fs.writeFileSync(
+      path.join(codeRoot, CONFIG_NAME),
+      JSON.stringify({ code: ["src/**"], synonyms: { zqxmark: 5 } })
+    );
+    const badSynonym = searchTiered(codeRoot, "zqxmark", undefined, 5);
+    must(
+      badSynonym.warnings.some((w) => w.includes("synonym")),
+      "search: a non-array synonym must warn, not throw"
+    );
+
+    fs.writeFileSync(
+      path.join(codeRoot, CONFIG_NAME),
+      JSON.stringify({ map: ".repo-map", code: ["src/**"], facets: { empty: { glob: "src/**" } } })
+    );
+    fs.mkdirSync(path.join(codeRoot, ".repo-map"), { recursive: true });
+    fs.writeFileSync(
+      path.join(codeRoot, ".repo-map", "empty.md"),
+      "# Empty\n\n| Location | Match | What it does |\n| --- | --- | --- |\n| - | - | - |\n\nBasis: src@000000000000\n"
+    );
+    const zeroMap = buildMap(codeRoot, "facets");
+    must(zeroMap.facets?.[0]?.rows === 0, "map: a placeholder row must count as 0 rows");
+    must(
+      zeroMap.warnings.some((w) => w.includes("0 rows")),
+      "map: a 0-row facet must warn"
+    );
+  } finally {
+    fs.rmSync(codeRoot, { recursive: true, force: true });
+  }
+
+  const acceptance = searchRepo(root, "where does one writer per path live", undefined, 5);
+  const top = acceptance.results[0];
+  must(top?.path === "skills/orchestrating-factory/SKILL.md", "search: acceptance query missed the factory skill");
+  must([63, 86].includes(top?.line), `search: acceptance line was ${top?.line}, expected 63 or 86`);
+  must(
+    (top?.text || "").toLowerCase().includes("writer") && (top?.text || "").toLowerCase().includes("path"),
+    "search: acceptance line does not quote the one-writer-per-path rule"
+  );
+
+  const fixtures = [
+    ["one writer per path", "skills/orchestrating-factory/SKILL.md"],
+    ["harness link", "knowledge/modules/harness-linking.md"],
+    ["adopt a repo", "skills/adopting-repos/SKILL.md"],
+    ["Basis hash", "skills/maintaining-workspace-knowledge/SKILL.md"],
+    ["gate rows", "skills/orchestrating-factory/SKILL.md"],
+  ];
+  for (const [query, expected] of fixtures) {
+    const { results } = searchRepo(root, query, undefined, 5);
+    must(
+      results.some((r) => r.path === expected),
+      `search: "${query}" did not return ${expected}`
+    );
+  }
+
+  const validator = searchTiered(root, "where is the validator", undefined, 5);
+  must(
+    validator.results.some((r) => r.path === "knowledge/modules/validator.md"),
+    `search: the validator page fell out of the top 5: ${validator.results.map((r) => r.path).join(",") || "nothing"}`
+  );
+
+  const searchBudget = JSON.stringify(acceptance).length;
+  must(searchBudget <= 2400, `budget: acceptance search is ${searchBudget} chars, over 2400`);
+  const scopedMapBudget = JSON.stringify(buildMap(root, "modules")).length;
+  must(scopedMapBudget <= 2400, `budget: scoped map is ${scopedMapBudget} chars, over 2400`);
+
+  const expectCode = (fn, code, label) => {
+    try {
+      fn();
+    } catch (error) {
+      must(error.code === code, `${label}: expected ${code}, got ${error.code}`);
+      return;
+    }
+    failCheck(`${label}: expected error ${code}, got success`);
+  };
+  expectCode(() => callTool("nope", {}), -32601, "errors: unknown tool");
+  expectCode(() => callTool("search", { query: "" }), -32602, "errors: empty query");
+  expectCode(() => callTool("search", { query: "gate", kind: "nope" }), -32602, "errors: bad kind");
+  expectCode(() => callTool("search", { query: "gate", limit: 0 }), -32602, "errors: bad limit");
+  expectCode(() => callTool("search", { query: "gate", bogus: 1 }), -32602, "errors: unknown argument");
+  expectCode(() => callTool("map", { bogus: 1 }), -32602, "errors: unknown map argument");
+  expectCode(() => callTool("map", { scope: null }), -32602, "errors: null scope");
+  expectCode(() => callTool("search", { query: "gate", limit: null }), -32602, "errors: null limit");
+
+  const gitTemp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-git-"));
+  const plainTemp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-plain-"));
+  try {
+    fs.mkdirSync(path.join(gitTemp, ".git"));
+    must(
+      hashContent(gitTemp, Buffer.from("hello\n")) === "ce013625030ba8dba906f756967f9e9ca394464a",
+      "hash: git blob sha1 vector failed"
+    );
+    must(
+      hashContent(plainTemp, Buffer.from("hello\n")) ===
+        "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+      "hash: sha256 vector failed"
+    );
+  } finally {
+    fs.rmSync(gitTemp, { recursive: true, force: true });
+    fs.rmSync(plainTemp, { recursive: true, force: true });
+  }
+
+  const aliasTemp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-alias-"));
+  try {
+    fs.mkdirSync(path.join(aliasTemp, "skills", "a"), { recursive: true });
+    fs.writeFileSync(
+      path.join(aliasTemp, "skills", "a", "SKILL.md"),
+      "---\nname: a\ndescription: test. Use when testing.\n---\n# A\n"
+    );
+    fs.mkdirSync(path.join(aliasTemp, "knowledge"));
+    fs.symlinkSync(path.join(aliasTemp, "skills"), path.join(aliasTemp, "knowledge", "alias"), "dir");
+    const forward = buildMap(aliasTemp);
+    must(
+      forward.skills.length === 1 && forward.skills[0].name === "a",
+      "alias: knowledge->skills must keep the canonical skill"
+    );
+
+    fs.writeFileSync(path.join(aliasTemp, "knowledge", "page.md"), "# Page\n\nBasis: gone.md@000000000000\n");
+    fs.mkdirSync(path.join(aliasTemp, "skills", "demo"));
+    fs.symlinkSync(
+      path.join(aliasTemp, "knowledge"),
+      path.join(aliasTemp, "skills", "demo", "reference"),
+      "dir"
+    );
+    const reverse = buildMap(aliasTemp);
+    must(
+      reverse.stale.some((s) => s.page === "knowledge/page.md" && s.verdict === "missing"),
+      "alias: skills->knowledge must keep the canonical page"
+    );
+    const hits = searchRepo(aliasTemp, "page", "page", 5);
+    must(
+      hits.results.some((r) => r.path === "knowledge/page.md" && r.kind === "page"),
+      "alias: search must return the canonical page as a page"
+    );
+  } finally {
+    fs.rmSync(aliasTemp, { recursive: true, force: true });
+  }
+
+  const topAlias = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-topalias-"));
+  try {
+    fs.mkdirSync(path.join(topAlias, "knowledge"));
+    fs.writeFileSync(
+      path.join(topAlias, "knowledge", "page.md"),
+      "# Page\n\nBasis: gone.md@000000000000\n"
+    );
+    fs.symlinkSync(path.join(topAlias, "knowledge"), path.join(topAlias, "runs"), "dir");
+    const mapped = buildMap(topAlias);
+    must(
+      mapped.stale.some((s) => s.page === "knowledge/page.md" && s.verdict === "missing"),
+      "alias: runs->knowledge must keep the canonical page"
+    );
+    const hits = searchRepo(topAlias, "page", "page", 5);
+    must(
+      hits.results.some((r) => r.path === "knowledge/page.md" && r.kind === "page"),
+      "alias: runs->knowledge search must return the canonical page as a page"
+    );
+  } finally {
+    fs.rmSync(topAlias, { recursive: true, force: true });
+  }
+
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-"));
+  try {
+    fs.mkdirSync(path.join(temp, "knowledge"));
+    fs.writeFileSync(path.join(temp, "target.md"), "hello\n");
+    const page = path.join(temp, "knowledge", "page.md");
+    fs.writeFileSync(page, "# Page\n\nBasis: target.md@000000000000\n");
+    must(
+      buildMap(temp).stale.some((s) => s.verdict === "stale"),
+      "staleness: a wrong hash must report stale"
+    );
+    const good = hashContent(temp, Buffer.from("hello\n")).slice(0, 12);
+    fs.writeFileSync(page, `# Page\n\nBasis: target.md@${good}\n`);
+    const fresh = buildMap(temp);
+    const record = scan(temp, []).find((r) => r.rel === "knowledge/page.md");
+    must(fresh.stale.length === 0, "staleness: a correct hash must report fresh");
+    must(record && worstVerdict(temp, record) === "fresh", "staleness: the page verdict must be fresh");
+    fs.writeFileSync(page, `# Page\n\nBasis: target.md@${good.slice(0, 7)}\n`);
+    must(
+      buildMap(temp).stale.some((s) => s.verdict === "missing"),
+      "staleness: a 7-character hash must report missing"
+    );
+    fs.writeFileSync(page, "# Page\n\nBasis:\n");
+    must(
+      buildMap(temp).stale.some((s) => s.verdict === "missing"),
+      "staleness: an empty Basis line must report missing"
+    );
+    fs.writeFileSync(page, "# Page\n\nBasis: ,\n");
+    must(
+      buildMap(temp).stale.some((s) => s.verdict === "missing"),
+      "staleness: a comma-only Basis line must report missing"
+    );
+    fs.writeFileSync(page, `# Page\n\nBasis: target.md@${good}\n`);
+    must(buildMap(temp).stale.length === 0, "staleness: a restored valid pair must be fresh");
+    fs.unlinkSync(path.join(temp, "target.md"));
+    must(
+      buildMap(temp).stale.some((s) => s.verdict === "missing" && s.basis.includes("target.md")),
+      "staleness: a deleted target must report missing for its pair"
+    );
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+
+  console.log(
+    `check-knowledge-mcp: ok - 2 tools, ${map.skills.length} skills, ${map.modules.length} modules, ${map.stale.length} stale entry(ies); temp folder used for the hash oracle`
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+if (process.argv.includes("--check")) {
+  await runCheck();
+} else {
+  await serve();
+}

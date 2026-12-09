@@ -7,6 +7,8 @@ What this repo is: a harness-neutral skill library for Claude Code, omo/senpi an
 | skill-library | `skills/*/SKILL.md`, the contract | `skills/README.md:1` | modules/skill-library.md |
 | harness-linking | symlinks into each harness | `scripts/link-skills.sh:1` | modules/harness-linking.md |
 | validator | the rules a skill must pass | `scripts/check-skills.mjs:1` | modules/validator.md |
+| knowledge-mcp | the read-only MCP server | `scripts/knowledge-mcp.mjs:1` | modules/knowledge-mcp.md |
+| repo-map | the scanner, the config and the facet pages | `scripts/repo-map-scan.mjs:1` | modules/repo-map.md |
 
 ## Flows
 
@@ -23,4 +25,6 @@ None yet. A flow page is written on the second ask of the same question. See `qu
 
 ## Not here
 
-No build system and no tests. Nothing in this repo runs in production; the skills are instructions, and the three scripts are the only executable code.
+No build system and no tests. Nothing in this repo runs in production; the
+skills are instructions, and the four scripts and one shell script are the only
+executable code.

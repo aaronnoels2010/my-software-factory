@@ -1,0 +1,15 @@
+// Repo map for this repository. Copy the shape, not the paths.
+{
+  "map": "knowledge/repo-map",
+  "code": ["scripts/**/*.mjs", "skills/**/*.md", "knowledge/**/*.md", "runs/**/*.md"],
+  "ignore": ["knowledge/repo-map/**", "skills/_template/**"],
+  "cap": { "pages": 8, "rows": 200, "aiFiles": 60 },
+  "facets": {
+    "scripts": { "glob": "scripts/*.mjs" },
+    "skills": { "glob": "skills/*/SKILL.md", "pattern": "^name: (.+)$", "summaryFrom": "description" }
+  },
+  "synonyms": {
+    "staleness": ["Basis", "stale", "fresh"],
+    "validator": ["check-skills", "check-run"]
+  }
+}

@@ -13,13 +13,15 @@ Depended on by: harness-linking
 | Frontmatter holds only `name` and `description` | `scripts/check-skills.mjs` |
 | A description says what the skill does, then `Use when`, in the third person | `scripts/check-skills.mjs` |
 | Every relative `.md` link resolves | `scripts/check-skills.mjs` |
-| `AGENTS.md` lists exactly the skills that exist | manual, no check |
+| `AGENTS.md` lists exactly the skills that exist | `scripts/check-skills.mjs` |
 
 ## Gotchas
 
-- The index table and the folder list drift silently. Nothing validates `AGENTS.md`. When adding a skill, add the row in the same turn.
+- The index table and the folder list drift. `scripts/check-skills.mjs` fails
+  when a row is missing, or names a folder that does not exist. Add the row in
+  the same turn.
 - Two skills whose descriptions route the same request are not detected by anything. Read the neighbouring descriptions before you add one, and merge them when they collide.
 - A skill that names a skill which does not exist fails the link check, so cross-references ship in the same change as their target.
 - `_template` is skipped by both scripts because the folder starts with `_`.
 
-Basis: skills/README.md@22ab7aaa1134, AGENTS.md@661855a1067c
+Basis: skills/README.md@edf87f9feb1e, AGENTS.md@ea7475cdfea4

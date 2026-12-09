@@ -21,4 +21,4 @@ Depended on by: skill-library
 - It skips folders starting with `.` as well as `_`.
 - The index check matches the link form `](skills/<name>/SKILL.md)`. A row written as a bare path or a wiki link is not seen, so the skill reports as unindexed.
 
-Basis: scripts/check-skills.mjs@55ed09d87921
+Basis: scripts/check-skills.mjs@21c8c7bee82e
