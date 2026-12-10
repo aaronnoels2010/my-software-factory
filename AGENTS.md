@@ -173,6 +173,19 @@ Node is needed for
 Do not edit a skill inside a harness folder. Edit it here; the symlink carries
 the change everywhere.
 
+End users install with the cross-platform installer instead of the clone
+recipe. From a clone or an unpacked release zip:
+
+```bash
+node <clone>/scripts/install.mjs
+```
+
+The installer places one canonical copy under `~/.factory/` (or
+`%USERPROFILE%\.factory\` on Windows), copies the skills into each detected
+harness, registers the knowledge MCP server where the client CLI allows
+it, and writes an install manifest for `--uninstall`. It needs no shell
+and no git. The clone recipe above stays the contributor path.
+
 ## Knowledge server
 
 OpenCode connects the knowledge server from `opencode.jsonc` at the repo root:

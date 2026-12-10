@@ -24,4 +24,4 @@ Depended on by: harness-linking
 - A skill that names a skill which does not exist fails the link check, so cross-references ship in the same change as their target.
 - `_template` is skipped by both scripts because the folder starts with `_`.
 
-Basis: skills/README.md@bd7f616814c1, AGENTS.md@c33a8d8e6a4e
+Basis: skills/README.md@bd7f616814c1, AGENTS.md@04303a3d5cd2

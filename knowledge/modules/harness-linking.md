@@ -1,7 +1,7 @@
 # harness-linking
 
 Purpose:      Symlinks every skill folder into each harness skill directory, so one edit reaches all of them.
-Entry points: `scripts/link-skills.sh:1` -> the script; flags `--unlink`, and optional DIR arguments
+Entry points: `scripts/link-skills.sh:1` -> the script; flags `--unlink`, and optional DIR arguments. `scripts/install.mjs:1` -> the end-user installer (canonical copy under `~/.factory/`, skills into detected harnesses, MCP registration, manifest uninstall)
 Depends on:   skill-library
 Depended on by: nothing
 
