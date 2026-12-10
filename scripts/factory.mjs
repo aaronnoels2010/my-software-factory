@@ -5,7 +5,7 @@
 // writes the trace, and lands the commit. Skills are injected by the
 // runner; harness skill discovery is never trusted.
 // Usage: factory.mjs run "<question>" | doctor | adopt <path> | eval | explain <runDir> | --check
-import { readFileSync, existsSync, readdirSync, mkdirSync, writeFileSync, appendFileSync, rmSync, mkdtempSync, statSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync, mkdirSync, writeFileSync, appendFileSync, rmSync, mkdtempSync, statSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -969,6 +969,15 @@ function runFixtures() {
     }
     check("S3 prompt-file adapter is manual", makePromptFileAdapter().doctor().status === "manual");
 
+    // S3E: CLI main runs when invoked through a symlinked path (tmp dirs and
+    // harness skill links resolve through symlinks on macOS and Windows)
+    const linkPath = join(root, "factory-link.mjs");
+    try { symlinkSync(join(FACTORY_ROOT, "scripts", "factory.mjs"), linkPath); } catch { /* platform without symlink rights: skip */ }
+    if (existsSync(linkPath)) {
+      const viaLink = spawnSync(process.execPath, [linkPath, "doctor"], { encoding: "utf8", timeout: 120000 });
+      check("S3E main runs via symlinked path", viaLink.status === 0 && (viaLink.stdout || "").includes("doctor:"), String(viaLink.status));
+    }
+
     // S4g: full loop pass -> done, commit exists, checker passes
     dir = tmpGitRepo();
     r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: TRIAGE_ARTEFACT }, { reply: { done: true }, writeFiles: { "marker.txt": "ok\n" } }, { reply: { verdict: "ship", summary: "marker present" } }]), harness: "stub", liveModels: null, slug: "g" });
@@ -1190,6 +1199,6 @@ function main(argv) {
   return 2;
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+const isMain = process.argv[1] && import.meta.url === pathToFileURL((() => { try { return realpathSync(resolve(process.argv[1])); } catch { return resolve(process.argv[1]); } })()).href;
 if (isMain) process.exit(main(process.argv.slice(2)));
 export { runJob, doctorAll, adopt, explain, evalGolden, makeStubAdapter, validateTriage, parseJsonReply, resolveTier, ADAPTER_FACTORIES };

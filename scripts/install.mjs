@@ -76,7 +76,10 @@ function runInstall(opts = {}) {
     const src = join(FACTORY_ROOT, dir);
     if (existsSync(src)) cpSync(src, join(canonical, dir), { recursive: true });
   }
-  if (existsSync(join(FACTORY_ROOT, "VERSION"))) cpSync(join(FACTORY_ROOT, "VERSION"), join(canonical, "VERSION"));
+  for (const f of ["VERSION", "opencode.jsonc", ".github", ".claude", ".codex"]) {
+    const src = join(FACTORY_ROOT, f);
+    if (existsSync(src)) cpSync(src, join(canonical, f), { recursive: true });
+  }
   const placements = [];
   let placed = 0;
   for (const t of targets) {

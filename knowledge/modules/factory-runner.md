@@ -57,4 +57,4 @@ Gotchas:
 
 Design: `runs/20261210-runner-mvp/DESIGN.md`.
 
-Basis: scripts/factory.mjs@11a22e60f364, scripts/check-run.mjs@8bd9fd0dc7de
+Basis: scripts/factory.mjs@c5abc59f2c12, scripts/check-run.mjs@8bd9fd0dc7de
