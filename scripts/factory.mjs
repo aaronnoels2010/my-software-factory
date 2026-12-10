@@ -365,7 +365,7 @@ function runJob(opts) {
   const level = opts.level || "L1";
   const budget = opts.budget || "60 tool calls; 2 retries per gate";
   const live = opts.liveModels !== undefined ? opts.liveModels : (harnessName === "opencode" ? liveModels("opencode") : null);
-  const triageModel = resolveTier(harnessName === "stub" ? "opencode" : harnessName, "T1", live)[0] || "stub";
+  const triageModel = opts.model || resolveTier(harnessName === "stub" ? "opencode" : harnessName, "T1", live)[0] || "stub";
   const slug = opts.slug || slugify(opts.question);
   const runId = `${runStamp()}-${slug}`;
   const runDir = join(target, "runs", runId);
@@ -603,29 +603,75 @@ function explain(runDir) {
 }
 
 // ----------------------------------------------------------------- eval ----
+function traceUsage(runDir) {
+  const p = join(runDir, "trace", "run.jsonl");
+  if (!existsSync(p)) return { in: 0, out: 0, retries: 0 };
+  let inn = 0, out = 0, retries = 0;
+  for (const line of readFileSync(p, "utf8").split("\n").filter(Boolean)) {
+    try {
+      const o = JSON.parse(line);
+      if (o.usage) { inn += o.usage.in || 0; out += o.usage.out || 0; }
+      if (o.event === "retry") retries++;
+    } catch { /* skip */ }
+  }
+  return { in: inn, out, retries };
+}
 function evalGolden(opts = {}) {
   const goldenPath = join(FACTORY_ROOT, "evals", "golden.json");
-  const golden = loadJson(goldenPath);
-  if (!golden) throw new Error("evals/golden.json missing");
+  const goldenAll = loadJson(goldenPath);
+  if (!goldenAll) throw new Error("evals/golden.json missing");
+  const golden = opts.only ? goldenAll.filter((e) => e.id === opts.only) : goldenAll;
+  if (!golden.length) throw new Error(`eval: no golden entry with id ${opts.only}`);
+  const harness = opts.live ? (opts.harness || "opencode") : "stub";
+  const model = opts.live ? (opts.model || resolveTier(harness, "T1", harness === "opencode" ? liveModels("opencode") : null)[0] || null) : null;
+  if (opts.live && !model) throw new Error(`eval: no T1 model resolved for harness ${harness} (run factory doctor)`);
   const results = [];
   for (const entry of golden) {
     const target = mkdtempSync(join(tmpdir(), "factory-eval-"));
+    // Real runs happen in git repos; eval targets match that condition.
+    spawnSync("git", ["init", "-q"], { cwd: target });
+    spawnSync("git", ["config", "user.email", "fixture@example.invalid"], { cwd: target });
+    spawnSync("git", ["config", "user.name", "Fixture"], { cwd: target });
+    writeFileSync(join(target, "README.md"), "# eval fixture\n");
+    spawnSync("git", ["add", "-A"], { cwd: target });
+    spawnSync("git", ["commit", "-qm", "init"], { cwd: target });
+    const startedMs = Date.now();
     try {
-      const adapter = makeStubAdapter(entry.stubReply || []);
-      const r = runJob({ target, question: entry.question, adapter, harness: "stub", liveModels: null, triageOnly: !entry.expectFull, slug: entry.id });
+      let adapter, live = null;
+      if (opts.live) {
+        const base = ADAPTER_FACTORIES[harness]?.();
+        if (!base) throw new Error(`eval: unknown harness ${harness}`);
+        adapter = { ...base, run(prompt, o) { return base.run(prompt, { ...o, model }); } };
+        live = harness === "opencode" ? liveModels("opencode") : null;
+      } else {
+        adapter = makeStubAdapter(entry.stubReply || []);
+      }
+      const r = runJob({ target, question: entry.question, adapter, harness, liveModels: live, model: model || undefined, triageOnly: true, slug: entry.id });
       const t = r.triage || {};
-      const pass = (entry.expect.kind ? t.kind === entry.expect.kind : true) &&
-        (entry.expect.tier ? t.tier === entry.expect.tier : true) &&
-        (entry.expect.type ? t.type === entry.expect.type : true) &&
-        (entry.expect.outcome ? r.outcome === entry.expect.outcome : true);
-      results.push({ id: entry.id, pass, outcome: r.outcome, tier: t.tier || null });
+      let fm = 0, ft = 0;
+      for (const k of ["kind", "tier", "type"]) if (entry.expect[k] !== undefined) { ft++; if (t[k] === entry.expect[k]) fm++; }
+      if (entry.expect.outcome !== undefined) { ft++; if (r.outcome === entry.expect.outcome) fm++; }
+      const accepted = r.outcome === "brief" || r.outcome === "done" || r.outcome === "candidate";
+      const pass = accepted && fm === ft;
+      const u = traceUsage(r.runDir);
+      results.push({ id: entry.id, pass, accepted, outcome: r.outcome, tier: t.tier || null, fields: `${fm}/${ft}`, in: u.in, out: u.out, retries: u.retries, ms: Date.now() - startedMs, runDir: r.runDir });
       rmSync(target, { recursive: true, force: true });
     } catch (e) {
-      results.push({ id: entry.id, pass: false, outcome: "error", tier: null, error: String(e.message || e) });
+      results.push({ id: entry.id, pass: false, accepted: false, outcome: "error", tier: null, fields: "0/0", in: 0, out: 0, retries: 0, ms: Date.now() - startedMs, error: String(e.message || e) });
       rmSync(target, { recursive: true, force: true });
     }
   }
-  return results;
+  const totals = {
+    harness, model: model || "stub",
+    accepted: results.filter((x) => x.accepted).length,
+    pass: results.filter((x) => x.pass).length,
+    total: results.length,
+    in: results.reduce((a, x) => a + x.in, 0),
+    out: results.reduce((a, x) => a + x.out, 0),
+    retries: results.reduce((a, x) => a + x.retries, 0),
+    ms: results.reduce((a, x) => a + x.ms, 0),
+  };
+  return { results, totals };
 }
 
 // ---------------------------------------------------------------- check ----
@@ -717,7 +763,7 @@ function runFixtures() {
 
     // S6: golden eval, stub mode
     const ev = evalGolden();
-    check("S6 golden eval all pass", ev.every((x) => x.pass) && ev.length >= 10, JSON.stringify(ev.filter((x) => !x.pass)));
+    check("S6 golden eval all pass", ev.results.every((x) => x.pass) && ev.results.length >= 10, JSON.stringify(ev.results.filter((x) => !x.pass)));
 
     // S8: needsOwner ends candidate, checker accepts the candidate report
     dir = tmpGitRepo();
@@ -765,13 +811,27 @@ function main(argv) {
     return 0;
   }
   if (cmd === "eval") {
-    const harness = flag("--harness") || "stub";
-    if (harness !== "stub") { console.error("eval: live harness eval runs on demand only; stub is the CI default (see DESIGN.md)"); return 2; }
-    const results = evalGolden();
-    for (const x of results) console.log(`${x.pass ? "pass" : "FAIL"} ${x.id} outcome=${x.outcome} tier=${x.tier ?? "-"}`);
-    const failed = results.filter((x) => !x.pass).length;
-    console.log(`eval: ${results.length - failed}/${results.length} pass`);
-    return failed ? 1 : 0;
+    const live = rest.includes("--live");
+    const harness = flag("--harness") || (live ? "opencode" : "stub");
+    const model = flag("--model");
+    const only = flag("--only");
+    if (!live && harness !== "stub") { console.error("eval: live harness eval needs --live (spends model quota); stub is the CI default"); return 2; }
+    if (live) {
+      const a = ADAPTER_FACTORIES[harness]?.();
+      if (!a) { console.error(`eval: unknown harness ${harness}`); return 2; }
+      const d = a.doctor();
+      if (d.status === "missing") { console.error(`eval: harness CLI missing or unusable: ${harness} (run factory doctor)`); return 1; }
+    }
+    let out;
+    try { out = evalGolden({ live, harness, model, only }); }
+    catch (e) { console.error("eval: " + e.message); return 1; }
+    if (rest.includes("--json")) {
+      console.log(JSON.stringify({ totals: out.totals, results: out.results.map(({ runDir, ...x }) => x) }, null, 2));
+    } else {
+      for (const x of out.results) console.log(`${x.pass ? "pass" : "FAIL"} ${x.id} outcome=${x.outcome} tier=${x.tier ?? "-"} fields=${x.fields} in=${x.in} out=${x.out} retries=${x.retries} ${(x.ms / 1000).toFixed(1)}s${x.error ? " error=" + x.error : ""}`);
+      console.log(`eval: ${out.totals.pass}/${out.totals.total} full pass, ${out.totals.accepted}/${out.totals.total} accepted, model=${out.totals.model}, in=${out.totals.in} out=${out.totals.out} retries=${out.totals.retries} wall=${(out.totals.ms / 1000).toFixed(0)}s`);
+    }
+    return out.results.every((x) => x.accepted) ? 0 : 1;
   }
   if (cmd === "run") {
     const questionParts = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--")));
