@@ -1,0 +1,28 @@
+name: verify
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Skill library checks
+        run: node scripts/check-skills.mjs
+      - name: Run-record checker fixtures
+        run: node scripts/check-run.mjs --check
+      - name: Knowledge server check
+        run: node scripts/knowledge-mcp.mjs --check
+      - name: Repo-map check
+        run: node scripts/repo-map-scan.mjs --check
+      - name: Trace check
+        run: node scripts/trace.mjs --check
+      - name: Factory runner fixtures (stub adapter, no model calls)
+        run: node scripts/factory.mjs --check
+      - name: Golden eval (stub)
+        run: node scripts/factory.mjs eval

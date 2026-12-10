@@ -60,7 +60,7 @@ const recordPath = join(runDir, "RUN.md");
 const reportPath = join(runDir, "REPORT.md");
 
 if (!existsSync(briefPath)) fail(`${runId}: BRIEF.md is missing`);
-if (!existsSync(recordPath)) fail(`${runId}: RUN.md is missing`);
+if (!existsSync(recordPath) && !existsSync(join(runDir, "ANSWER.md"))) fail(`${runId}: RUN.md is missing`);
 if (problems.length) {
   console.error(`check-run: ${problems.length} problem(s)`);
   for (const p of problems) console.error("  " + p);
@@ -68,7 +68,7 @@ if (problems.length) {
 }
 
 const brief = readFileSync(briefPath, "utf8");
-const record = readFileSync(recordPath, "utf8");
+const record = existsSync(recordPath) ? readFileSync(recordPath, "utf8") : "";
 
 function field(text, label) {
   const line = text
@@ -79,6 +79,25 @@ function field(text, label) {
 
 function filled(v) {
   return v !== undefined && v !== "" && !/^<.*>$/.test(v);
+}
+
+// Answer path: ANSWER.md instead of RUN.md slices (Kind: answer runs).
+if (!existsSync(recordPath) && existsSync(join(runDir, "ANSWER.md"))) {
+  const answer = readFileSync(join(runDir, "ANSWER.md"), "utf8");
+  if (!filled(field(brief, "Goal"))) fail(`BRIEF.md: "Goal" is missing or empty`);
+  if (!/answer/i.test(field(brief, "Kind") || "")) fail(`BRIEF.md: "Kind" must name answer for an ANSWER.md run`);
+  if (!/[\w./-]+\.[a-z]{1,5}:\d+|https?:\/\/\S+/.test(answer)) fail("ANSWER.md: no evidence citation (path:line or URL) found");
+  if (answer.trim().length < 40) fail("ANSWER.md: answer text is missing or too short");
+  for (const [label, re] of SECRET_PATTERNS) {
+    if (re.test(brief) || re.test(answer)) fail(`secret scan: ${label} pattern in answer run`);
+  }
+  if (problems.length) {
+    console.error(`check-run: ${problems.length} problem(s) in ${runId}`);
+    for (const p of problems) console.error("  " + p);
+    process.exit(1);
+  }
+  console.log(`check-run: ok - answer run, ${answer.length} chars, citations present`);
+  process.exit(0);
 }
 
 for (const label of ["Goal", "Type", "Deliverable", "Exit test", "Level", "Delegation"]) {
@@ -214,8 +233,8 @@ if (existsSync(adoptionPath)) {
 
 const reportText = existsSync(reportPath) ? readFileSync(reportPath, "utf8") : null;
 // Outcome from the report Slices line: "<done>/<total> -> done|failed|blocked".
-const reportOutcome = reportText?.match(/Slices:.*->\s*(done|failed|blocked)\b/i)?.[1]?.toLowerCase() || null;
-const reportBlocked = reportOutcome === "blocked" || reportOutcome === "failed";
+const reportOutcome = reportText?.match(/Slices:.*->\s*(done|failed|blocked|candidate)\b/i)?.[1]?.toLowerCase() || null;
+const reportBlocked = reportOutcome === "blocked" || reportOutcome === "failed" || reportOutcome === "candidate";
 
 if (reportText !== null) {
   for (const gate of GATES) {

@@ -1,0 +1,755 @@
+#!/usr/bin/env node
+// Factory runner (MVP). Executes the loop the skills describe: intake ->
+// triage -> brief -> build -> verify -> review -> report -> land (L1).
+// The model proposes; the runner validates, runs the exit test itself,
+// writes the trace, and lands the commit. Skills are injected by the
+// runner; harness skill discovery is never trusted.
+// Usage: factory.mjs run "<question>" | doctor | adopt <path> | eval | explain <runDir> | --check
+import { readFileSync, existsSync, readdirSync, mkdirSync, writeFileSync, appendFileSync, rmSync, mkdtempSync, statSync } from "node:fs";
+import { join, resolve, dirname, basename } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+
+const FACTORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SKILLS_DIR = join(FACTORY_ROOT, "skills");
+const V2_FROM = "2026-12-10";
+
+const loadJson = (p) => { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } };
+const TIERS = loadJson(join(FACTORY_ROOT, "scripts", "tiers.json")) || {};
+const JOB_TYPES = loadJson(join(FACTORY_ROOT, "scripts", "job-types.json")) || {};
+const TYPE_NAMES = new Set(Object.keys(JOB_TYPES).filter((k) => k !== "note"));
+
+const SECRET_PATTERNS = [
+  /sk-[A-Za-z0-9_-]{20,}/g, /\bgh[pousr]_[A-Za-z0-9]{20,}/g, /\bAKIA[0-9A-Z]{16}\b/g,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/g, /\bxox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /(Authorization:\s*(Bearer|Basic)\s+)\S+/gi,
+];
+const redact = (text) => {
+  let out = String(text ?? "");
+  for (const re of SECRET_PATTERNS) out = out.replace(re, (m, p1) => (p1 ? p1 + "[redacted]" : "[redacted]"));
+  return out;
+};
+const sha12 = (text) => createHash("sha256").update(text).digest("hex").slice(0, 12);
+const nowTs = () => new Date().toISOString().slice(0, 19) + "Z";
+const slugify = (s) => (s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").split("-").slice(0, 5).join("-") || "run");
+const runStamp = () => new Date().toISOString().slice(0, 10).replaceAll("-", "");
+
+// ---------------------------------------------------------------- skills ---
+function discoverSkills() {
+  if (!existsSync(SKILLS_DIR)) return [];
+  return readdirSync(SKILLS_DIR, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !e.name.startsWith("_") && !e.name.startsWith("."))
+    .filter((e) => existsSync(join(SKILLS_DIR, e.name, "SKILL.md")))
+    .map((e) => e.name)
+    .sort();
+}
+function skillText(name) {
+  const dir = join(SKILLS_DIR, name);
+  if (!existsSync(join(dir, "SKILL.md"))) return "";
+  let text = readFileSync(join(dir, "SKILL.md"), "utf8");
+  const refs = join(dir, "references");
+  if (existsSync(refs)) {
+    for (const f of readdirSync(refs).filter((x) => x.endsWith(".md")).sort()) {
+      text += "\n\n--- references/" + f + " ---\n" + readFileSync(join(refs, f), "utf8");
+    }
+  }
+  return text.slice(0, 60000);
+}
+function routeTableText() {
+  const p = join(SKILLS_DIR, "triaging-requests", "references", "route-table.md");
+  return existsSync(p) ? readFileSync(p, "utf8") : "(route table unavailable: route by deliverable kind)";
+}
+
+// ----------------------------------------------------------------- trace ---
+class Trace {
+  constructor(runDir, file, actor, model, harness) {
+    this.dir = join(runDir, "trace");
+    mkdirSync(this.dir, { recursive: true });
+    this.path = join(this.dir, file + ".jsonl");
+    this.file = file; this.actor = actor; this.model = model; this.harness = harness;
+    this.seq = existsSync(this.path) ? readFileSync(this.path, "utf8").split("\n").filter(Boolean).length : 0;
+  }
+  line({ phase, slice = null, event, summary, outcome = "info", failure_class = null, evidence = null, usage = null, extra = {} }) {
+    const obj = {
+      v: 1, ts: nowTs(), seq: ++this.seq, actor: this.actor, model: this.model, harness: this.harness,
+      phase, slice, event, summary: redact(summary).slice(0, 200), outcome,
+      ...(failure_class ? { failure_class } : {}),
+      ...(evidence ? { evidence } : {}),
+      ...(usage ? { usage } : {}),
+      ...extra,
+    };
+    appendFileSync(this.path, JSON.stringify(obj) + "\n");
+    return obj;
+  }
+}
+function captureEvidence(runDir, trace, { phase, slice, label, result }) {
+  const evDir = join(runDir, "evidence");
+  mkdirSync(evDir, { recursive: true });
+  const name = `${phase}-s${slice ?? 0}-${Date.now()}.txt`;
+  const body = redact((result.stdout || "") + (result.stderr || ""));
+  writeFileSync(join(evDir, name), body);
+  const evidence = { exit: result.status ?? -1, ms: result.ms ?? 0, out: `evidence/${name}`, sha: sha12(body) };
+  trace.line({
+    phase, slice, event: "command", summary: label,
+    outcome: evidence.exit === 0 ? "pass" : "fail",
+    ...(evidence.exit !== 0 ? { failure_class: "model-error" } : {}),
+    evidence,
+  });
+  return evidence;
+}
+const spawnCapture = (cmd, args, opts = {}) => {
+  const t0 = Date.now();
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: opts.timeoutMs || 300000, maxBuffer: 10 * 1024 * 1024, cwd: opts.cwd, input: opts.input });
+  return { status: r.status ?? (r.error ? 126 : -1), stdout: r.stdout || "", stderr: (r.stderr || "") + (r.error ? String(r.error.message || r.error) : ""), ms: Date.now() - t0 };
+};
+
+// -------------------------------------------------------------- adapters ---
+function levelArgs(name, level, worktree) {
+  switch (name) {
+    case "opencode": return level === "L0" ? [] : ["--auto"];
+    case "copilot": return ["--add-dir", worktree];
+    case "codex": return ["--sandbox", level === "L0" ? "read-only" : "workspace-write"];
+    default: return [];
+  }
+}
+function probeBinary(bin, neededFlags, probeArgs = ["--help"]) {
+  const r = spawnSync(bin, probeArgs, { encoding: "utf8", timeout: 20000, maxBuffer: 1024 * 1024 });
+  if (r.error || r.status === null || r.status === undefined) return { present: false, flags: false, versionLine: "" };
+  const text = (r.stdout || "") + (r.stderr || "");
+  return { present: true, flags: neededFlags.every((f) => text.includes(f)), versionLine: text.split("\n").find((l) => l.trim())?.trim().slice(0, 80) || "" };
+}
+function liveModels(name) {
+  if (name !== "opencode") return null;
+  const r = spawnSync("opencode", ["models"], { encoding: "utf8", timeout: 30000, maxBuffer: 1024 * 1024 });
+  if (r.status !== 0) return null;
+  return new Set((r.stdout || "").split("\n").map((s) => s.trim()).filter((s) => /^\S+\/\S+$/.test(s)));
+}
+function makeRealAdapter(name, bin, neededFlags, probeArgs) {
+  return {
+    name,
+    doctor() {
+      const p = probeBinary(bin, neededFlags, probeArgs);
+      const models = p.present ? liveModels(name) : null;
+      return { present: p.present, flagsOk: p.flags, status: p.present && p.flags ? "ready" : p.present ? "degraded" : "missing", modelsLikely: models ? models.size : null, note: p.versionLine };
+    },
+    buildCommand(prompt, opts) {
+      const base = { opencode: ["run", "--model", opts.model, "--format", "json"], claude: ["-p", "--model", opts.model, "--output-format", "json"], copilot: ["--model", opts.model, "-p"], codex: ["exec", "--model", opts.model] }[name] || [];
+      const args = [...base, ...levelArgs(name, opts.level || "L1", opts.worktree || "."), ...(name === "claude" || name === "codex" ? [] : []), prompt];
+      if (name === "claude") { const i = args.indexOf("-p"); args.splice(i + 1, 0, prompt); args.pop(); }
+      return { cmd: bin, args, display: `${bin} ${args.slice(0, 4).join(" ")} <prompt>` };
+    },
+    run(prompt, opts) {
+      const c = this.buildCommand(prompt, opts);
+      const r = spawnCapture(c.cmd, c.args, { cwd: opts.worktree, timeoutMs: opts.timeoutMs });
+      return { text: r.stdout + r.stderr, usage: parseUsage(r.stdout), exitCode: r.status, model: opts.model, cmd: c };
+    },
+    capabilities: () => ({ shell: true, edit: true, network: true }),
+  };
+}
+function parseUsage(stdout) {
+  try {
+    for (const line of String(stdout).split("\n").reverse()) {
+      const t = line.trim();
+      if (!t.startsWith("{")) continue;
+      const walk = (o) => {
+        if (!o || typeof o !== "object") return null;
+        if (o.usage && typeof o.usage === "object") return o.usage;
+        for (const v of Object.values(o)) { const u = walk(v); if (u) return u; }
+        return null;
+      };
+      const u = walk(JSON.parse(t));
+      if (u) {
+        const input = u.input_tokens ?? u.prompt_tokens ?? u.input ?? null;
+        const output = u.output_tokens ?? u.completion_tokens ?? u.output ?? null;
+        if (input !== null || output !== null) return { in: input, out: output, costUsd: u.cost ?? u.costUsd ?? null };
+      }
+    }
+  } catch { /* unmeasured */ }
+  return null;
+}
+function makeStubAdapter(replies) {
+  const queue = [...(replies || [])];
+  return {
+    name: "stub",
+    calls: [],
+    doctor: () => ({ present: true, flagsOk: true, status: "ready", modelsLikely: null, note: "stub adapter (tests)" }),
+    models: () => null,
+    buildCommand: () => ({ cmd: "stub", args: [], display: "stub" }),
+    run(prompt, opts) {
+      this.calls.push({ prompt: prompt.slice(0, 200), model: opts.model });
+      const r = queue.shift();
+      if (!r) throw new Error("stub replies exhausted");
+      if (r.writeFiles && opts.worktree) {
+        for (const [rel, content] of Object.entries(r.writeFiles)) {
+          const dest = join(opts.worktree, rel);
+          mkdirSync(dirname(dest), { recursive: true });
+          writeFileSync(dest, String(content));
+        }
+      }
+      const reply = r.reply ?? (r.text !== undefined ? undefined : r);
+      return { text: r.text ?? JSON.stringify(reply), usage: r.usage || null, exitCode: r.exitCode ?? 0, model: opts.model || "stub" };
+    },
+    capabilities: () => ({ shell: true, edit: true, network: true }),
+  };
+}
+function makePromptFileAdapter() {
+  return {
+    name: "prompt-file",
+    doctor: () => ({ present: true, flagsOk: true, status: "manual", modelsLikely: null, note: "writes prompt files for a manual start" }),
+    models: () => null,
+    buildCommand: () => ({ cmd: "prompt-file", args: [], display: "prompt-file" }),
+    run(prompt, opts) {
+      const dir = opts.runDir || ".";
+      mkdirSync(dir, { recursive: true });
+      const pf = join(dir, `prompt-${opts.slice ?? 0}.md`);
+      writeFileSync(pf, prompt);
+      const out = join(dir, `reply-${opts.slice ?? 0}.txt`);
+      if (existsSync(out)) return { text: readFileSync(out, "utf8"), usage: null, exitCode: 0, model: opts.model || "manual" };
+      return { text: "", usage: null, exitCode: 0, model: opts.model || "manual", pending: true };
+    },
+    capabilities: () => ({ shell: false, edit: false, network: false }),
+  };
+}
+const ADAPTER_FACTORIES = {
+  opencode: () => makeRealAdapter("opencode", "opencode", ["--model", "--worktree"], ["run", "--help"]),
+  claude: () => makeRealAdapter("claude", "claude", ["--model", "-p"]),
+  copilot: () => makeRealAdapter("copilot", "copilot", ["--model", "--prompt"]),
+  codex: () => makeRealAdapter("codex", "codex", ["--model"], ["exec", "--help"]),
+  "prompt-file": () => makePromptFileAdapter(),
+};
+function resolveTier(harness, tier, live) {
+  const list = TIERS[harness]?.[tier] || TIERS[harness]?.T2 || [];
+  if (!live) return [...list];
+  return list.filter((m) => live.has(m.split("#")[0]));
+}
+const NEXT_TIER = { T1: "T2", T2: "T3", T3: "T3" };
+
+// -------------------------------------------------------------- triage -----
+function parseJsonReply(text) {
+  const t = String(text || "").replace(/```(?:json)?/gi, "");
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a < 0 || b <= a) return null;
+  try { return JSON.parse(t.slice(a, b + 1)); } catch { return null; }
+}
+function validateTriage(obj, skills) {
+  const errors = [], warnings = [];
+  if (!obj || typeof obj !== "object") return { errors: ["reply is not a JSON object"], warnings };
+  if (!obj.goal || typeof obj.goal !== "string") errors.push("goal missing");
+  if (!["answer", "artefact", "act"].includes(obj.kind)) errors.push("kind must be answer|artefact|act");
+  const type = typeof obj.type === "string" && obj.type ? obj.type.toLowerCase() : "";
+  if (!TYPE_NAMES.has(type)) warnings.push(`unknown type "${obj.type || ""}" treated as composed`);
+  if (!Array.isArray(obj.chain) || !obj.chain.length) errors.push("chain missing or empty");
+  else for (const s of obj.chain) if (!skills.includes(s)) errors.push(`unknown skill in chain: ${s}`);
+  if (!/^T[123]$/.test(obj.tier || "")) errors.push("tier must be T1|T2|T3");
+  if (obj.level !== undefined && !["L0", "L1", "L2"].includes(obj.level)) errors.push("level must be L0|L1|L2");
+  if (obj.kind === "answer") {
+    if (!obj.answer || typeof obj.answer !== "string" || obj.answer.length < 20) errors.push("answer text missing or too short");
+    if (!Array.isArray(obj.evidence) || !obj.evidence.length) errors.push("answer needs evidence citations");
+  } else if (obj.kind) {
+    if (!obj.exitTest || typeof obj.exitTest !== "string") errors.push("exitTest missing for artefact/act");
+    if (!obj.deliverable || typeof obj.deliverable !== "string") errors.push("deliverable missing for artefact/act");
+  }
+  return { errors, warnings, value: { ...obj, type: TYPE_NAMES.has(type) ? type : "composed", route: TYPE_NAMES.has(type) ? (obj.route === "composed" ? "composed" : "table") : "composed" } };
+}
+function triagePrompt(question, skills) {
+  return [
+    "You are the triage step of a factory runner. Reply with JSON only, no prose.",
+    "Contract fields: goal (string), kind (answer|artefact|act), type (job type or a new label),",
+    "chain (array of skill names from the list), route (table|composed), tier (T1|T2|T3),",
+    "level (L0|L1|L2), exitTest (command, required unless kind=answer), deliverable (required unless kind=answer),",
+    "answer and evidence[] (required when kind=answer), needsOwner (true when a human decision owner must approve).",
+    "Available skills: " + skills.join(", "),
+    "", "--- triaging-requests skill ---", skillText("triaging-requests").slice(0, 8000),
+    "", "--- route table ---", routeTableText().slice(0, 8000),
+    "", "--- question ---", question,
+  ].join("\n");
+}
+function briefText(t, question, budget) {
+  return [
+    `# Brief: ${slugify(t.goal)}`, "",
+    `Goal:        ${t.goal}`,
+    `Kind:        ${t.kind}`,
+    `Type:        ${t.type}`,
+    `Deliverable: ${t.deliverable || "answer"}`,
+    `Exit test:   ${t.exitTest || "answer citations checked by scripts/check-run.mjs"}`,
+    `Level:       ${t.level || "L1"}`,
+    `Delegation:  ${t.kind === "answer" ? "none" : "readers+writers"}`,
+    `Tier:        ${t.tier} ${t.tier === "T1" ? "cheap" : t.tier === "T2" ? "standard" : "deep"}`,
+    `Budget:      ${budget}`,
+    "Constraints: none",
+    `Route:       ${t.route}`, "",
+    "## Source", "",
+    question, "",
+  ].join("\n");
+}
+
+// ------------------------------------------------------------------- git ---
+const git = (cwd, args) => spawnCapture("git", args, { cwd, timeoutMs: 60000 });
+const isGitRepo = (dir) => existsSync(join(dir, ".git")) && git(dir, ["rev-parse", "--git-dir"]).status === 0;
+function targetWorktree(target, runDir, branch) {
+  if (!isGitRepo(target)) return { dir: target, worktree: false };
+  const wt = join(runDir, "wt");
+  git(target, ["branch", "-D", branch]);
+  const r = git(target, ["worktree", "add", "-b", branch, wt, "HEAD"]);
+  return r.status === 0 ? { dir: wt, worktree: true, branch } : { dir: target, worktree: false };
+}
+
+// ------------------------------------------------------------- writers -----
+function writeAnswerRun(runDir, t, question) {
+  writeFileSync(join(runDir, "ANSWER.md"),
+    `# Answer\n\n## Question\n\n${question}\n\n## Answer\n\n${t.answer}\n\n## Evidence\n\n${(t.evidence || []).map((e) => "- " + e).join("\n")}\n`);
+}
+function writeGatesRun(runDir, { slices, gates, reportOutcome, goal, type, level }) {
+  const sliceRows = slices.map((s) =>
+    `| ${s.n} | ${s.group} | ${s.role} | ${s.name} | ${s.files} | ${s.check} | ${s.status} | ${s.evidence} |`).join("\n");
+  writeFileSync(join(runDir, "RUN.md"), [
+    `# Run ${basename(runDir)}`, "", `Phase: report`, `Started: ${runStamp()} ${new Date().toISOString().slice(11, 16)}`,
+    `Level:   ${level}`, "", "## Slices", "",
+    "| # | Group | Role | Slice | Files | Check | Status | Evidence |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |", sliceRows, "",
+    "## Gates", "", "| Gate | Result | Evidence |", "| --- | --- | --- |",
+    ...gates.map((g) => `| ${g.gate} | ${g.result} | ${g.evidence} |`), "",
+  ].join("\n"));
+  const done = slices.filter((s) => s.status === "done").length;
+  writeFileSync(join(runDir, "REPORT.md"), [
+    `# Report: ${basename(runDir)}`, "",
+    `Goal: ${goal}`, `Type: ${level ? type : type}`, `Level: ${level}`,
+    `Slices: ${done}/${slices.length} -> ${reportOutcome}`,
+    `Assumptions: ${gates.find((g) => g.gate === "plan")?.evidence || "none recorded"}`,
+    `Cost: see trace usage fields`, "",
+  ].join("\n"));
+}
+
+// --------------------------------------------------------------- runJob ----
+function runJob(opts) {
+  const target = resolve(opts.target || process.cwd());
+  const harnessName = opts.harness || "opencode";
+  const adapter = opts.adapter || ADAPTER_FACTORIES[harnessName]?.() || makePromptFileAdapter();
+  const skills = discoverSkills();
+  const level = opts.level || "L1";
+  const budget = opts.budget || "60 tool calls; 2 retries per gate";
+  const live = opts.liveModels !== undefined ? opts.liveModels : (harnessName === "opencode" ? liveModels("opencode") : null);
+  const triageModel = resolveTier(harnessName === "stub" ? "opencode" : harnessName, "T1", live)[0] || "stub";
+  const slug = opts.slug || slugify(opts.question);
+  const runId = `${runStamp()}-${slug}`;
+  const runDir = join(target, "runs", runId);
+  mkdirSync(join(runDir, "trace"), { recursive: true });
+  mkdirSync(join(runDir, "evidence"), { recursive: true });
+  const trace = new Trace(runDir, "run", "runner", triageModel, harnessName === "stub" ? "stub" : harnessName);
+  trace.line({ phase: "intake", event: "start", summary: `run started (harness ${harnessName})`, outcome: "info", extra: { tier: "T1", route: "intake" } });
+
+  // Intake: triage with one retry.
+  let triage = null, lastErrors = [], attempts = [];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const prompt = triagePrompt(opts.question, skills) +
+      (attempt === 2 ? `\n\nYour previous reply was invalid: ${lastErrors.join("; ")}. Return corrected JSON only.` : "");
+    let reply;
+    try { reply = adapter.run(prompt, { model: triageModel, level, worktree: target, runDir, slice: 0 }); }
+    catch (e) { lastErrors = [String(e.message || e)]; attempts.push({ attempt, errors: lastErrors, raw: "" }); continue; }
+    if (reply.pending) {
+      writeFileSync(join(runDir, "INTAKE.md"), `# Intake (manual start)\n\nPrompt written to prompt-0.md. Write reply-0.txt with the triage JSON, then re-run.\n`);
+      trace.line({ phase: "intake", event: "end", summary: "manual start: prompt file written, reply pending", outcome: "blocked", failure_class: "harness-limit" });
+      return { outcome: "blocked", runDir, reason: "manual-start pending" };
+    }
+    const parsed = parseJsonReply(reply.text);
+    const v = validateTriage(parsed, skills);
+    attempts.push({ attempt, errors: v.errors, raw: redact(reply.text).slice(0, 2000), usage: reply.usage });
+    trace.line({ phase: "intake", event: attempt === 1 ? "assume" : "retry", summary: `triage attempt ${attempt}` + (v.errors.length ? ": " + v.errors.join("; ") : " accepted"), outcome: v.errors.length ? "fail" : "pass", ...(v.errors.length ? { failure_class: "spec" } : {}), usage: reply.usage || undefined });
+    if (!v.errors.length) { triage = v.value; triage._warnings = v.warnings; break; }
+    lastErrors = v.errors;
+  }
+  if (!triage) {
+    writeFileSync(join(runDir, "INTAKE.md"), `# Intake blocked\n\n## Question\n\n${opts.question}\n\n## Attempts\n\n` +
+      attempts.map((a) => `### Attempt ${a.attempt}\nErrors: ${a.errors.join("; ")}\n\n\`\`\`\n${a.raw}\n\`\`\`\n`).join("\n"));
+    trace.line({ phase: "intake", event: "end", summary: "blocked at intake after 2 invalid triage replies", outcome: "blocked", failure_class: "spec" });
+    return { outcome: "blocked", runDir, reason: "invalid triage reply", attempts };
+  }
+
+  const effLevel = triage.level || level;
+  const briefPath = join(runDir, "BRIEF.md");
+  writeFileSync(briefPath, briefText({ ...triage, level: effLevel }, opts.question, budget));
+  trace.line({ phase: "intake", event: "assume", summary: `route ${triage.route}, tier ${triage.tier}, type ${triage.type}${triage._warnings.length ? "; " + triage._warnings.join("; ") : ""}`, outcome: "info", extra: { tier: triage.tier, route: triage.route } });
+
+  if (triage.needsOwner && !opts.allowOwnerDecision) {
+    writeGatesRun(runDir, {
+      goal: triage.goal, type: triage.type, level: effLevel, reportOutcome: "candidate",
+      slices: [{ n: 1, group: "G1", role: "reader", name: "decision", files: "-", check: "owner approval", status: "blocked", evidence: "needsOwner: awaiting decision owner (knowledge/delegation.md)" }],
+      gates: [
+        { gate: "plan", result: "pass", evidence: "brief has exit test" },
+        { gate: "protection", result: "pass", evidence: "no writes made at candidate stop" },
+        { gate: "evidence", result: "pending", evidence: "-" },
+        { gate: "second-opinion", result: "pending", evidence: "-" },
+        { gate: "report", result: "pass", evidence: "REPORT.md written (candidate)" },
+      ],
+    });
+    trace.line({ phase: "report", event: "end", summary: "candidate: decision owner approval required", outcome: "blocked", failure_class: "spec" });
+    return { outcome: "candidate", runDir, triage };
+  }
+
+  if (triage.kind === "answer") {
+    writeAnswerRun(runDir, triage, opts.question);
+    trace.line({ phase: "report", event: "end", summary: "answer written with citations", outcome: "pass" });
+    return { outcome: "done", runDir, triage, answer: true };
+  }
+
+  if (opts.triageOnly) {
+    trace.line({ phase: "report", event: "end", summary: "brief written (triage-only mode)", outcome: "pass" });
+    return { outcome: "brief", runDir, triage };
+  }
+
+  // Build -> verify -> review loop, max 3 attempts (retry twice, then block).
+  const wt = targetWorktree(target, runDir, `factory/${runId}`);
+  const worktree = wt.dir;
+  const sliceTrace = new Trace(runDir, "s1", "runner", triageModel, harnessName);
+  sliceTrace.line({ phase: "build", slice: 1, event: "start", summary: "slice 1 build started", outcome: "info" });
+  const allowed = triage.deliverable && !/^[a-z ]+$/i.test(triage.deliverable) ? triage.deliverable : ".";
+  const tierModels = [...resolveTier(harnessName === "stub" ? "opencode" : harnessName, triage.tier, live), ...resolveTier(harnessName === "stub" ? "opencode" : harnessName, NEXT_TIER[triage.tier], live)];
+  const reviewModel = resolveTier(harnessName === "stub" ? "opencode" : harnessName, NEXT_TIER[triage.tier], live)[0] || tierModels[0] || triageModel;
+  let outcome = "blocked", lastVerify = null, lastVerdict = "block", commitSha = null, attemptsUsed = 0;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    attemptsUsed = attempt;
+    const model = attempt === 3 ? (tierModels[1] || tierModels[0] || triageModel) : (tierModels[0] || triageModel);
+    const buildPrompt = [
+      "# Factory slice", `Goal: ${triage.goal}`, `Deliverable: ${triage.deliverable}`,
+      "Edit only these paths: " + allowed, `Level: ${effLevel}`,
+      "Skill chain:", ...triage.chain.map((s) => "\n--- skill " + s + " ---\n" + skillText(s).slice(0, 20000)),
+      attempt > 1 ? "\nPrevious attempt failed. Fix the cause; do not repeat a failed approach." : "",
+    ].join("\n");
+    sliceTrace.model = model;
+    const built = adapter.run(buildPrompt, { model, level: effLevel, worktree, runDir, slice: 1 });
+    if (built.pending) {
+      trace.line({ phase: "build", slice: 1, event: "block", summary: "manual start pending (prompt file)", outcome: "blocked", failure_class: "harness-limit" });
+      writeFileSync(join(runDir, "REPORT.md"), `# Report: ${runId}\n\nSlices: 0/1 -> blocked\n`);
+      return { outcome: "blocked", runDir, triage, reason: "manual-start pending" };
+    }
+    sliceTrace.line({ phase: "build", slice: 1, event: "handoff", summary: `adapter call done (attempt ${attempt})`, outcome: built.exitCode === 0 ? "info" : "fail", ...(built.exitCode !== 0 ? { failure_class: "environment" } : {}), usage: built.usage || undefined });
+    // Verify: the runner runs the exit test itself.
+    const verifyResult = spawnCapture("sh", ["-c", triage.exitTest], { cwd: worktree });
+    lastVerify = captureEvidence(runDir, sliceTrace, { phase: "verify", slice: 1, label: `exit test attempt ${attempt}: ${triage.exitTest}`, result: verifyResult });
+    if (verifyResult.status !== 0) {
+      sliceTrace.line({ phase: "verify", slice: 1, event: "retry", summary: `exit test failed (attempt ${attempt})`, outcome: "fail", failure_class: "model-error" });
+      continue;
+    }
+    // Review: different model, JSON verdict.
+    const diffRes = git(worktree, ["diff", "--stat", "HEAD"]);
+    const diffText = redact((diffRes.stdout || "") + (git(worktree, ["diff", "HEAD"]).stdout || "")).slice(0, 12000);
+    const reviewPrompt = ["# Review", `Goal: ${triage.goal}`, `Exit test evidence: ${redact((verifyResult.stdout || "") + (verifyResult.stderr || "")).slice(0, 3000)}`,
+      "Diff (stat + patch):", diffText, "", "Reply JSON only: {\"verdict\":\"ship|ship with notes|block\",\"summary\":\"one sentence\"}"].join("\n");
+    const reviewed = adapter.run(reviewPrompt, { model: reviewModel, level: "L0", worktree, runDir, slice: 1 });
+    const rv = parseJsonReply(reviewed.text);
+    lastVerdict = rv?.verdict === "ship" || rv?.verdict === "ship with notes" ? rv.verdict : "block";
+    sliceTrace.line({ phase: "review", slice: 1, event: "gate", summary: `review verdict ${lastVerdict} (attempt ${attempt})`, outcome: lastVerdict === "block" ? "fail" : "pass", usage: reviewed.usage || undefined });
+    if (lastVerdict !== "block") { outcome = effLevel === "L0" ? "blocked" : "done"; break; }
+  }
+
+  // Landing at L1/L2: runner-made commit in the worktree.
+  let landingNote = "no commit (outcome not done)";
+  if (outcome === "done") {
+    if (wt.worktree && isGitRepo(worktree)) {
+      const status = git(worktree, ["status", "--porcelain"]);
+      const changed = (status.stdout || "").split("\n").filter(Boolean).map((l) => l.slice(3).trim().replace(/^"|"$/g, "")).filter((p) => !p.startsWith("runs/"));
+      if (changed.length) {
+        git(worktree, ["add", "--", ...changed]);
+        const c = git(worktree, ["commit", "-m", `factory(${triage.type}): ${triage.goal.slice(0, 72)}`]);
+        const head = git(worktree, ["rev-parse", "--short", "HEAD"]);
+        commitSha = (head.stdout || "").trim() || null;
+        landingNote = c.status === 0 ? `commit ${commitSha}` : `commit failed: ${redact(c.stderr).slice(0, 120)}`;
+        if (c.status !== 0) outcome = "blocked";
+        else {
+          // Land: fast-forward the target branch to the runner branch.
+          const m = git(target, ["merge", "--ff-only", wt.branch]);
+          if (m.status !== 0) { outcome = "blocked"; landingNote += `; ff-merge failed: ${redact(m.stderr).slice(0, 120)}`; }
+          else { git(target, ["branch", "-D", wt.branch]); landingNote += ` landed ff`; }
+        }
+      } else landingNote = "no changes to commit";
+    } else if (!wt.worktree) landingNote = "target not a git repo; no landing commit";
+  }
+
+  const evText = lastVerify ? `verify -> exit:${lastVerify.exit} ${lastVerify.out}` : "no verify run";
+  const sliceStatus = outcome === "done" ? "done" : "blocked";
+  const sliceEvidence = outcome === "done" ? `${evText}; review verdict: ${lastVerdict}; ${landingNote}` : `${evText}; review verdict: ${lastVerdict}; ${landingNote}; attempts: ${attemptsUsed}`;
+  writeGatesRun(runDir, {
+    goal: triage.goal, type: triage.type, level: effLevel, reportOutcome: outcome,
+    slices: [{ n: 1, group: "G1", role: "writer", name: slugify(triage.goal), files: allowed, check: triage.exitTest, status: sliceStatus, evidence: sliceEvidence }],
+    gates: [
+      { gate: "plan", result: "pass", evidence: "brief has exit test; one slice" },
+      { gate: "protection", result: "pass", evidence: "worktree isolated; level " + effLevel },
+      { gate: "evidence", result: lastVerify?.exit === 0 ? "pass" : "fail", evidence: evText },
+      { gate: "second-opinion", result: outcome === "done" ? "pass" : "fail", evidence: `author: factory-s1-${harnessName}, reviewer: factory-review-${harnessName}, verdict: ${lastVerdict}` },
+      { gate: "report", result: "pass", evidence: "REPORT.md written by runner" },
+    ],
+  });
+  sliceTrace.line({ phase: "report", slice: 1, event: "end", summary: `slice 1 ${outcome} after ${attemptsUsed} attempt(s)`, outcome: outcome === "done" ? "pass" : "blocked", ...(outcome !== "done" ? { failure_class: "model-error" } : {}) });
+  trace.line({ phase: "report", event: "end", summary: `run ${outcome} (attempts ${attemptsUsed}, ${landingNote})`, outcome: outcome === "done" ? "pass" : "blocked", ...(outcome !== "done" ? { failure_class: "model-error" } : {}) });
+  if (wt.worktree) git(target, ["worktree", "remove", "--force", worktree]);
+  return { outcome, runDir, triage, commitSha, attempts: attemptsUsed, verify: lastVerify, verdict: lastVerdict };
+}
+
+// --------------------------------------------------------------- doctor ----
+function doctorAll(adapters) {
+  const names = ["opencode", "claude", "copilot", "codex", "prompt-file", "stub"];
+  const rows = names.map((n) => {
+    const a = adapters?.[n] || ADAPTER_FACTORIES[n]?.() || (n === "stub" ? makeStubAdapter([]) : null);
+    const d = a.doctor();
+    const tiers = TIERS[n] ? Object.keys(TIERS[n]).filter((k) => /^T[123]$/.test(k)).map((t) => `${t}:${resolveTier(n, t, d.modelsLikely ? liveModels(n) : null).length || "?"}`).join(" ") : "-";
+    const configs = ["opencode", "claude", "copilot"].includes(n) ? "" : "";
+    return { name: n, status: d.status, present: d.present, flagsOk: d.flagsOk, models: d.modelsLikely, tiers, note: d.note };
+  });
+  return rows;
+}
+
+// --------------------------------------------------------------- adopt -----
+function adopt(target, verifyCmd) {
+  const dir = resolve(target);
+  mkdirSync(join(dir, "knowledge"), { recursive: true });
+  const stackBits = [];
+  if (existsSync(join(dir, "package.json"))) stackBits.push("Node (package.json present)");
+  if (existsSync(join(dir, "pyproject.toml"))) stackBits.push("Python (pyproject.toml)");
+  if (existsSync(join(dir, "go.mod"))) stackBits.push("Go (go.mod)");
+  if (existsSync(join(dir, "Cargo.toml"))) stackBits.push("Rust (Cargo.toml)");
+  const stack = stackBits.length ? stackBits.join("; ") : "unknown — fill in";
+  const cmd = verifyCmd || "node --version";
+  const r = spawnCapture("sh", ["-c", cmd], { cwd: dir, timeoutMs: 180000 });
+  const baseline = r.status === 0 ? `pass - verify exit:0` : `red - verify exit:${r.status}`;
+  const isGit = existsSync(join(dir, ".git"));
+  const body = [
+    `# Adoption: ${basename(dir)}`, "",
+    `Stack:        ${stack}`,
+    `Verify:       ${cmd}`,
+    `Baseline:     ${baseline} on ${runStamp()}`,
+    "Protected:    none",
+    `Runner:       scripts/factory.mjs (factory repo); tiers in scripts/tiers.json`,
+    `Tiers:        scripts/tiers.json in the factory repo (T1/T2/T3 per harness)`,
+    "Knowledge:    hand-written, this folder",
+    "Tickets:      none; the brief is runs/<id>/BRIEF.md",
+    `VCS:          ${isGit ? "git" : "none"}`,
+    "Checker:      node scripts/check-run.mjs (factory repo)",
+    "Exclude:      none", "",
+  ].join("\n");
+  writeFileSync(join(dir, "knowledge", "adoption.md"), body);
+  const delegationSrc = join(FACTORY_ROOT, "knowledge", "delegation.md");
+  if (!existsSync(join(dir, "knowledge", "delegation.md")) && existsSync(delegationSrc)) {
+    writeFileSync(join(dir, "knowledge", "delegation.md"), readFileSync(delegationSrc, "utf8"));
+  }
+  const agentsPath = join(dir, "AGENTS.md");
+  const pointer = "\n\n## Factory runner\n\nUnattended runs use the factory runner and skills. The decision owner is named in `knowledge/delegation.md`.\n";
+  if (!existsSync(agentsPath)) writeFileSync(agentsPath, "# Agents" + pointer);
+  else if (!readFileSync(agentsPath, "utf8").includes("Factory runner")) appendFileSync(agentsPath, pointer);
+  return { dir, baseline, verifyExit: r.status };
+}
+
+// --------------------------------------------------------------- explain ---
+function explain(runDir) {
+  const dir = resolve(runDir);
+  const traceDir = join(dir, "trace");
+  if (!existsSync(traceDir)) return { text: `no trace folder in ${dir}`, found: false };
+  const lines = [];
+  for (const f of readdirSync(traceDir).filter((x) => x.endsWith(".jsonl")).sort()) {
+    for (const line of readFileSync(join(traceDir, f), "utf8").split("\n").filter(Boolean)) {
+      try { lines.push({ file: f, ...JSON.parse(line) }); } catch { /* skip bad line */ }
+    }
+  }
+  const idx = lines.findIndex((l) => l.outcome === "fail" || l.outcome === "blocked");
+  if (idx < 0) return { text: `no failure in ${lines.length} trace line(s)`, found: false };
+  const hit = lines[idx];
+  const out = [
+    `first failure: ${hit.file} seq ${hit.seq} [${hit.phase}/${hit.event}] ${hit.summary}`,
+    `failure_class: ${hit.failure_class || "unclassified"}`,
+    ...lines.slice(Math.max(0, idx - 2), idx).map((l) => `before: seq ${l.seq} ${l.event} ${l.summary}`),
+  ];
+  if (hit.evidence?.out) {
+    const ev = join(dir, hit.evidence.out);
+    out.push(existsSync(ev) ? `evidence ${hit.evidence.out} (exit ${hit.evidence.exit}):\n${readFileSync(ev, "utf8").slice(0, 1200)}` : `evidence ${hit.evidence.out}: not present (local file, not committed)`);
+  }
+  return { text: out.join("\n"), found: true };
+}
+
+// ----------------------------------------------------------------- eval ----
+function evalGolden(opts = {}) {
+  const goldenPath = join(FACTORY_ROOT, "evals", "golden.json");
+  const golden = loadJson(goldenPath);
+  if (!golden) throw new Error("evals/golden.json missing");
+  const results = [];
+  for (const entry of golden) {
+    const target = mkdtempSync(join(tmpdir(), "factory-eval-"));
+    try {
+      const adapter = makeStubAdapter(entry.stubReply || []);
+      const r = runJob({ target, question: entry.question, adapter, harness: "stub", liveModels: null, triageOnly: !entry.expectFull, slug: entry.id });
+      const t = r.triage || {};
+      const pass = (entry.expect.kind ? t.kind === entry.expect.kind : true) &&
+        (entry.expect.tier ? t.tier === entry.expect.tier : true) &&
+        (entry.expect.type ? t.type === entry.expect.type : true) &&
+        (entry.expect.outcome ? r.outcome === entry.expect.outcome : true);
+      results.push({ id: entry.id, pass, outcome: r.outcome, tier: t.tier || null });
+      rmSync(target, { recursive: true, force: true });
+    } catch (e) {
+      results.push({ id: entry.id, pass: false, outcome: "error", tier: null, error: String(e.message || e) });
+      rmSync(target, { recursive: true, force: true });
+    }
+  }
+  return results;
+}
+
+// ---------------------------------------------------------------- check ----
+function tmpGitRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "factory-fixture-"));
+  spawnSync("git", ["init", "-q"], { cwd: dir });
+  spawnSync("git", ["config", "user.email", "fixture@example.invalid"], { cwd: dir });
+  spawnSync("git", ["config", "user.name", "Fixture"], { cwd: dir });
+  writeFileSync(join(dir, "README.md"), "# fixture\n");
+  spawnSync("git", ["add", "-A"], { cwd: dir });
+  spawnSync("git", ["commit", "-qm", "init"], { cwd: dir });
+  return dir;
+}
+const TRIAGE_ARTEFACT = { goal: "add the marker file", kind: "artefact", type: "feature", chain: ["implementing-changes", "verifying-changes"], route: "table", tier: "T2", level: "L1", exitTest: "test -f marker.txt", deliverable: "marker.txt" };
+const TRIAGE_ANSWER = { goal: "explain the trace format", kind: "answer", type: "docs", chain: ["exploring-codebase"], route: "table", tier: "T1", answer: "Each event is one JSON line with seq, phase, outcome and evidence hash. See the tracing skill for the full field list and rules.", evidence: ["skills/tracing-runs/SKILL.md:71"] };
+
+function runFixtures() {
+  const problems = [];
+  const check = (label, cond, extra = "") => { if (!cond) { problems.push(label); console.error(`factory --check: FAIL ${label} ${extra}`); } };
+  const root = mkdtempSync(join(tmpdir(), "factory-check-"));
+  try {
+    // S2a: valid artefact triage writes a brief (triage-only)
+    let dir = join(root, "a"); mkdirSync(dir, { recursive: true });
+    let r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: TRIAGE_ARTEFACT }]), harness: "stub", liveModels: null, triageOnly: true, slug: "a" });
+    check("S2a valid triage writes brief", r.outcome === "brief" && existsSync(join(r.runDir, "BRIEF.md")), r.outcome);
+
+    // S2b: invalid JSON twice blocks at intake
+    dir = join(root, "b"); mkdirSync(dir, { recursive: true });
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ text: "not json" }, { text: "still not json" }]), harness: "stub", liveModels: null, slug: "b" });
+    check("S2b invalid JSON blocks at intake", r.outcome === "blocked" && existsSync(join(r.runDir, "INTAKE.md")), r.outcome);
+
+    // S2c: bad tier, then corrected reply passes on retry
+    dir = join(root, "c"); mkdirSync(dir, { recursive: true });
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: { ...TRIAGE_ARTEFACT, tier: "T9" } }, { reply: TRIAGE_ARTEFACT }]), harness: "stub", liveModels: null, triageOnly: true, slug: "c" });
+    check("S2c invalid field retries then passes", r.outcome === "brief", r.outcome);
+
+    // S2d: answer without evidence blocks
+    dir = join(root, "d"); mkdirSync(dir, { recursive: true });
+    const noEvidence = { ...TRIAGE_ANSWER }; delete noEvidence.evidence;
+    r = runJob({ target: dir, question: "explain trace", adapter: makeStubAdapter([{ reply: noEvidence }, { reply: noEvidence }]), harness: "stub", liveModels: null, slug: "d" });
+    check("S2d answer without evidence blocks", r.outcome === "blocked", r.outcome);
+
+    // S2e: answer with evidence writes ANSWER.md and passes check-run
+    dir = join(root, "e"); mkdirSync(dir, { recursive: true });
+    r = runJob({ target: dir, question: "explain trace", adapter: makeStubAdapter([{ reply: TRIAGE_ANSWER }]), harness: "stub", liveModels: null, slug: "e" });
+    const cr = spawnSync(process.execPath, [join(FACTORY_ROOT, "scripts", "check-run.mjs"), r.runDir], { encoding: "utf8" });
+    check("S2e answer run passes checker", r.outcome === "done" && cr.status === 0, `${r.outcome} checker:${cr.status} ${cr.stdout} ${cr.stderr}`);
+
+    // S3: adapter command construction contains the resolved model
+    for (const [name, model] of [["opencode", "opencode-go/glm-5.3-flash#low"], ["claude", "haiku"], ["copilot", "gpt-6-luna"]]) {
+      const a = ADAPTER_FACTORIES[name]();
+      const c = a.buildCommand("prompt", { model, level: "L1", worktree: root });
+      check(`S3 ${name} command carries model`, c.args.join(" ").includes(model) && c.cmd.length > 0, c.display);
+    }
+    check("S3 prompt-file adapter is manual", makePromptFileAdapter().doctor().status === "manual");
+
+    // S4g: full loop pass -> done, commit exists, checker passes
+    dir = tmpGitRepo();
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: TRIAGE_ARTEFACT }, { reply: { done: true }, writeFiles: { "marker.txt": "ok\n" } }, { reply: { verdict: "ship", summary: "marker present" } }]), harness: "stub", liveModels: null, slug: "g" });
+    const log = spawnSync("git", ["log", "--oneline"], { cwd: dir, encoding: "utf8" });
+    const crg = spawnSync(process.execPath, [join(FACTORY_ROOT, "scripts", "check-run.mjs"), r.runDir], { encoding: "utf8" });
+    check("S4g full loop done with commit", r.outcome === "done" && !!r.commitSha && (log.stdout || "").includes("factory(feature)"), `${r.outcome} ${r.commitSha}`);
+    check("S4g produced run passes checker", crg.status === 0, crg.stdout + crg.stderr);
+    check("S4g explain finds no failure", explain(r.runDir).found === false);
+
+    // S4h: failing exit test -> 3 attempts -> blocked; explain names the class
+    dir = tmpGitRepo();
+    const failTriage = { ...TRIAGE_ARTEFACT, exitTest: "test -f never.txt" };
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: failTriage }, { reply: {} }, { reply: {} }, { reply: {} }]), harness: "stub", liveModels: null, slug: "h" });
+    const ex = explain(r.runDir);
+    check("S4h failing loop blocks after retries", r.outcome === "blocked" && r.attempts === 3, `${r.outcome} attempts=${r.attempts}`);
+    check("S4h explain shows model-error", ex.found && ex.text.includes("model-error"), ex.text.slice(0, 200));
+
+    // S5: adopt writes adoption + delegation + pointer, baseline recorded
+    dir = join(root, "adopt"); mkdirSync(dir, { recursive: true });
+    const ad = adopt(dir, "node --version");
+    check("S5 adopt writes files with baseline", ad.verifyExit === 0 && existsSync(join(dir, "knowledge", "adoption.md")) && existsSync(join(dir, "knowledge", "delegation.md")) && existsSync(join(dir, "AGENTS.md")), ad.baseline);
+
+    // S6: golden eval, stub mode
+    const ev = evalGolden();
+    check("S6 golden eval all pass", ev.every((x) => x.pass) && ev.length >= 10, JSON.stringify(ev.filter((x) => !x.pass)));
+
+    // S8: needsOwner ends candidate, checker accepts the candidate report
+    dir = tmpGitRepo();
+    const designTriage = { goal: "choose the database", kind: "artefact", type: "composed", chain: ["designing-architecture"], route: "composed", tier: "T3", level: "L1", exitTest: "true", deliverable: "docs/design.md", needsOwner: true };
+    r = runJob({ target: dir, question: "which database should we use?", adapter: makeStubAdapter([{ reply: designTriage }]), harness: "stub", liveModels: null, slug: "k" });
+    const crk = spawnSync(process.execPath, [join(FACTORY_ROOT, "scripts", "check-run.mjs"), r.runDir], { encoding: "utf8" });
+    check("S8 needsOwner ends candidate", r.outcome === "candidate" && crk.status === 0, `${r.outcome} checker:${crk.status} ${crk.stdout} ${crk.stderr}`);
+  } catch (e) {
+    problems.push("exception: " + (e.stack || e));
+    console.error("factory --check: FAIL exception", e);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  if (!problems.length) console.log("factory --check: ok - S2/S3/S4/S5/S6/S8 fixtures pass");
+  return problems.length ? 1 : 0;
+}
+
+// ----------------------------------------------------------------- main ----
+function main(argv) {
+  const cmd = argv[0];
+  const rest = argv.slice(1);
+  const flag = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
+  if (cmd === "--check") return runFixtures();
+  if (cmd === "doctor") {
+    const rows = doctorAll();
+    for (const r of rows) console.log(`${r.name.padEnd(12)} ${r.status.padEnd(8)} present=${r.present} flags=${r.flagsOk} models=${r.models ?? "?"} tiers[${r.tiers}] ${r.note}`.slice(0, 200));
+    const configFiles = [".github/muse-instructions.md", ".github/agents/factory-t1.md", ".github/agents/factory-t2.md", ".github/agents/factory-t3.md", ".claude/settings.json", ".codex/config.toml", "opencode.jsonc", "scripts/tiers.json", "scripts/job-types.json"];
+    const missing = configFiles.filter((f) => !existsSync(join(FACTORY_ROOT, f)));
+    console.log(missing.length ? `configs: MISSING ${missing.join(", ")}` : `configs: ${configFiles.length}/${configFiles.length} present in factory repo`);
+    const anyReady = rows.some((r) => r.status === "ready" || r.status === "manual");
+    console.log(anyReady ? "doctor: ok - at least one harness usable" : "doctor: no usable harness (install opencode, claude or copilot)");
+    return anyReady ? 0 : 1;
+  }
+  if (cmd === "adopt") {
+    const target = rest.find((a) => !a.startsWith("--")) || ".";
+    const r = adopt(target, flag("--verify"));
+    console.log(`adopt: ${r.dir} baseline=${r.baseline}`);
+    return r.verifyExit === 0 ? 0 : 1;
+  }
+  if (cmd === "explain") {
+    const dir = rest.find((a) => !a.startsWith("--"));
+    if (!dir) { console.error("usage: factory.mjs explain <runDir>"); return 2; }
+    const r = explain(dir);
+    console.log(r.text);
+    return 0;
+  }
+  if (cmd === "eval") {
+    const harness = flag("--harness") || "stub";
+    if (harness !== "stub") { console.error("eval: live harness eval runs on demand only; stub is the CI default (see DESIGN.md)"); return 2; }
+    const results = evalGolden();
+    for (const x of results) console.log(`${x.pass ? "pass" : "FAIL"} ${x.id} outcome=${x.outcome} tier=${x.tier ?? "-"}`);
+    const failed = results.filter((x) => !x.pass).length;
+    console.log(`eval: ${results.length - failed}/${results.length} pass`);
+    return failed ? 1 : 0;
+  }
+  if (cmd === "run") {
+    const questionParts = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--")));
+    const question = questionParts.join(" ").trim();
+    if (!question) { console.error("usage: factory.mjs run \"<question>\" [--harness H] [--tier T] [--level L] [--budget B] [--triage-only] [--slug S]"); return 2; }
+    const harness = flag("--harness") || "opencode";
+    let adapter = null;
+    const stubFile = flag("--stub-file");
+    if (harness === "stub") {
+      const replies = stubFile ? JSON.parse(readFileSync(resolve(stubFile), "utf8")) : [];
+      adapter = makeStubAdapter(replies);
+    }
+    const r = runJob({
+      target: process.cwd(), question, harness, adapter: adapter || undefined,
+      level: flag("--level"), budget: flag("--budget"), slug: flag("--slug"),
+      triageOnly: rest.includes("--triage-only"),
+      allowOwnerDecision: rest.includes("--allow-owner"),
+    });
+    console.log(`run: ${r.outcome} ${r.runDir}${r.reason ? " (" + r.reason + ")" : ""}`);
+    return r.outcome === "done" || r.outcome === "brief" || r.outcome === "candidate" ? 0 : 1;
+  }
+  console.error("usage: factory.mjs run|doctor|adopt|eval|explain|--check");
+  return 2;
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+if (isMain) process.exit(main(process.argv.slice(2)));
+export { runJob, doctorAll, adopt, explain, evalGolden, makeStubAdapter, validateTriage, parseJsonReply, resolveTier };

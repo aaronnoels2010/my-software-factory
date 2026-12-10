@@ -1,0 +1,17 @@
+# Codex defaults for factory-runner sessions.
+# The runner translates brief levels (L0/L1/L2) to sandbox modes per call;
+# these defaults mirror the same boundaries for interactive sessions.
+
+model_reasoning_effort = "medium"
+
+[sandbox]
+mode = "workspace-write"
+
+[profiles.t1]
+model_reasoning_effort = "low"
+
+[profiles.t2]
+model_reasoning_effort = "medium"
+
+[profiles.t3]
+model_reasoning_effort = "high"

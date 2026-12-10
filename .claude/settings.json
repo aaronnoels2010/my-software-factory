@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "defaultMode": "plan",
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(node scripts/check-*.mjs*)",
+      "Bash(node scripts/factory.mjs doctor*)",
+      "Bash(node scripts/factory.mjs --check*)"
+    ],
+    "deny": [
+      "Bash(git push*)",
+      "Bash(git merge*)",
+      "Bash(rm -rf*)"
+    ]
+  },
+  "note": "L0/L1/L2 mapping for Claude Code. The factory runner translates brief levels to per-call permission flags; these settings mirror the same boundaries for interactive sessions."
+}
