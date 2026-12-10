@@ -9,6 +9,7 @@ What this repo is: a harness-neutral skill library for Claude Code, omo/senpi an
 | validator | the rules a skill must pass | `scripts/check-skills.mjs:1` | modules/validator.md |
 | knowledge-mcp | the read-only MCP server | `scripts/knowledge-mcp.mjs:1` | modules/knowledge-mcp.md |
 | repo-map | the scanner, the config and the facet pages | `scripts/repo-map-scan.mjs:1` | modules/repo-map.md |
+| tracing | the append-only trace of a run | `scripts/trace.mjs:1` | modules/tracing.md |
 
 ## Flows
 

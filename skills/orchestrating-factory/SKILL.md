@@ -25,9 +25,9 @@ Track this checklist:
 
 ## Start a run
 
-1. Create `runs/<YYYYMMDD>-<slug>/` at the repo root. Keep it local while the run is open. Commit `BRIEF.md`, `RUN.md` and `REPORT.md` with the change they prove, so a reviewer can audit the evidence. Never commit scratch output.
+1. Create `runs/<YYYYMMDD>-<slug>/` at the repo root. Keep it local while the run is open. Commit `BRIEF.md`, `RUN.md`, `REPORT.md` and `trace/*.jsonl` with the change they prove, so a reviewer can audit the evidence. Never commit scratch output or `evidence/`.
 2. Write `BRIEF.md` from the request: goal, type, deliverable, exit test, level, delegation, constraints.
-3. Run `adopt` when `knowledge/adoption.md` is missing.
+3. Run `adopt` when `knowledge/adoption.md` is missing. Start the trace with [tracing-runs](../tracing-runs/SKILL.md): one `start` line in `trace/run.jsonl`, then one line for each assumption, gate, retry and block.
 4. Read the type in the table. If it is missing, infer it, record the assumption, and continue.
 
 Templates: [run record](references/run-record.md).
@@ -72,7 +72,7 @@ After a change that alters behavior, record one docs-impact line: the documents 
 
 The run record carries five gate rows: `plan`, `protection`, `evidence`, `second-opinion`, `report`. The run is done only when all five pass. `curate` has no row of its own; the `report` row carries it, and that row's evidence names the journal lines added. For a prose deliverable, `evidence` is [verifying-claims](../verifying-claims/SKILL.md) and `second-opinion` is its verdict.
 
-Before the report, run the checker where adoption installed one:
+Before the report, run `node scripts/trace.mjs verify runs/<id>`, then the checker where adoption installed one:
 
 ```bash
 node scripts/check-run.mjs runs/<id>
@@ -87,7 +87,7 @@ It checks presence, not truth. A red result blocks the report.
 - One verify run per group, after the last writer. Review starts after verify. A reader may run beside a writer only when it does not review a changed path.
 - A failed writer does not cancel its group. Members finish; the failed slice retries alone; the group verify runs again.
 - Retry a gate twice. On the third failure, mark the slice blocked and report it.
-- The orchestrator is the only writer of `RUN.md`. A subagent returns its Output block with its slice id; the orchestrator appends it.
+- The orchestrator is the only writer of `RUN.md` and `trace/run.jsonl`. A subagent returns its Output block with its slice id; the orchestrator appends it. A subagent writes its own `trace/s<N>.jsonl`, so no two agents share a trace file.
 
 ## Run record
 
@@ -116,4 +116,5 @@ Resume by reading the brief and the record, then continuing at the first row tha
 - [writing-docs](../writing-docs/SKILL.md) runs the write station and derives a changelog from history.
 - [auditing-code](../auditing-code/SKILL.md) is the audit station, with triage and re-audit, plus the scheduled whole-repo pass.
 - [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) runs the final curate phase.
+- [tracing-runs](../tracing-runs/SKILL.md) records the history of the run, so a failure can be traced in any harness.
 - [authoring-skills](../authoring-skills/SKILL.md) writes the skill when a gap's procedure passed its check, or when the same wall is hit twice.

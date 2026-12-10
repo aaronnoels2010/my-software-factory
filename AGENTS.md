@@ -3,6 +3,35 @@
 A shared skill library. One skill per job. Each skill is plain Markdown with
 minimal frontmatter, so Claude Code, omo/senpi and Codex read the same file.
 
+## Start here
+
+Every request enters through one door. Follow these steps in order.
+
+1. The request names a skill. Read that skill and follow it. Stop reading here.
+2. The request has no plan and names no skill. Read
+   [triaging-requests](skills/triaging-requests/SKILL.md). It returns a chain of
+   skills, a model tier, a budget and a stop condition.
+3. The request is a question. Triage returns the answer with its evidence and
+   opens no run.
+4. The request is a job. Triage writes `runs/<id>/BRIEF.md`.
+   [orchestrating-factory](skills/orchestrating-factory/SKILL.md) then runs the
+   brief to `done` or `blocked`.
+5. The deliverable is unclear. Triage routes to
+   [scoping-tasks](skills/scoping-tasks/SKILL.md) first.
+
+Rules for an unattended run:
+
+- Do not ask a question. Write the assumption in the run record and continue.
+- Stop and report `blocked` on scope growth, a protected path, a secret, money,
+  an act above the level, or a third gate failure.
+- Never claim done without evidence that you ran. Report what you did not run.
+- Trace the run. Write one line for each event with
+  [tracing-runs](skills/tracing-runs/SKILL.md), so a failure can be found later.
+- Start at level L1: edit, test and commit locally. Never push, deploy, merge or
+  publish unless the brief names that act.
+- Your harness may lack a tool, such as subagents. Set `Delegation: none` in the
+  brief and do the slices one at a time.
+
 ## Skills
 
 Read a skill file before you do that job. Do not guess its steps.
@@ -36,6 +65,7 @@ Read a skill file before you do that job. Do not guess its steps.
 | [auditing-code](skills/auditing-code/SKILL.md) | The whole repo needs a risk pass, or a release is near. |
 | [authoring-skills](skills/authoring-skills/SKILL.md) | The same problem keeps returning, or a run proved a capability no skill covers. |
 | [orchestrating-factory](skills/orchestrating-factory/SKILL.md) | Several slices must run through the loop without you. |
+| [tracing-runs](skills/tracing-runs/SKILL.md) | A run must leave a history that a reviewer in any harness can read, or a run failed and you must find where. |
 
 Add a row here when you add a skill. The index and the folder list must agree.
 

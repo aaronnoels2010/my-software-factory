@@ -4,3 +4,5 @@
 
 # macOS
 .DS_Store
+# Full output of recorded commands. The trace keeps the hash.
+runs/*/evidence/

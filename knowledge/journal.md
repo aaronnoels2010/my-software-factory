@@ -28,3 +28,5 @@ Format: `YYYY-MM-DD | module | fact in one sentence | path:line`
 2026-12-09 | knowledge-mcp | The server is installed for every OpenCode project from ~/.config/opencode/opencode.json and starts in each project folder. | AGENTS.md:144
 2026-12-09 | skill-library | installing-knowledge-mcp was added and linked into both harness folders; it covers install, use, verify and failures. | skills/installing-knowledge-mcp/SKILL.md:1
 2026-12-09 | repo-map | A pattern scanner plus three search tiers maps a 10k-file repo from one config file; a zero-row facet, an untracked source and a hash mismatch are the three signals that keep it honest. | scripts/repo-map-scan.mjs:1
+2026-12-10 | skill-library | AGENTS.md now has a Start here section: every request with no named skill enters through triaging-requests, and unattended-run rules sit beside it. | AGENTS.md:6
+2026-12-10 | tracing | A run now leaves trace/*.jsonl: one append-only JSON line per event, one file per writer, command output saved as local evidence with its hash; verify checks format only, so a skipped check needs the audit script in step 2. | scripts/trace.mjs:1
