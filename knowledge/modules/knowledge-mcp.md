@@ -32,4 +32,4 @@ Gotchas:
   Scope it when the agent needs a small payload.
 - A stale page is reported, not fixed. Read the code, then correct the page.
 
-Basis: scripts/knowledge-mcp.mjs@0dd795dc57ba, opencode.jsonc@04945a3490f8
+Basis: scripts/knowledge-mcp.mjs@4073d01d0921, opencode.jsonc@04945a3490f8
