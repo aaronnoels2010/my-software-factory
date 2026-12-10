@@ -34,6 +34,17 @@ const redact = (text) => {
 const sha12 = (text) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 const nowTs = () => new Date().toISOString().slice(0, 19) + "Z";
 const slugify = (s) => (s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").split("-").slice(0, 5).join("-") || "run");
+function parseBudget(text) {
+  const t = String(text || "");
+  const pick = (re) => { const m = t.match(re); return m ? Number(m[1]) : null; };
+  const hours = pick(/(\d+(?:\.\d+)?)\s*(?:hours|hr)\b/i);
+  const mins = pick(/(\d+(?:\.\d+)?)\s*(?:minutes|mins|min)\b/i);
+  return {
+    turns: pick(/(\d+)\s*(?:tool calls|turns|calls)\b/i),
+    minutes: hours !== null ? hours * 60 : mins,
+    costUsd: pick(/(?:\$|usd\s*)(\d+(?:\.\d+)?)/i),
+  };
+}
 const runStamp = () => new Date().toISOString().slice(0, 10).replaceAll("-", "");
 
 // ---------------------------------------------------------------- skills ---
@@ -45,8 +56,18 @@ function discoverSkills() {
     .map((e) => e.name)
     .sort();
 }
-function skillText(name) {
-  const dir = join(SKILLS_DIR, name);
+function discoverCandidateSkills(runDir) {
+  const base = join(runDir, "skills");
+  if (!existsSync(base)) return [];
+  return readdirSync(base, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .filter((e) => existsSync(join(base, e.name, "SKILL.md")))
+    .map((e) => e.name)
+    .sort();
+}
+function skillText(name, runDir = null) {
+  let dir = join(SKILLS_DIR, name);
+  if (!existsSync(join(dir, "SKILL.md")) && runDir) dir = join(runDir, "skills", name);
   if (!existsSync(join(dir, "SKILL.md"))) return "";
   let text = readFileSync(join(dir, "SKILL.md"), "utf8");
   const refs = join(dir, "references");
@@ -63,6 +84,11 @@ function routeTableText() {
 }
 
 // ----------------------------------------------------------------- trace ---
+function normalizeUsage(u) {
+  if (!u || typeof u !== "object") return { in: null, out: null, costUsd: "unmeasured" };
+  const cost = typeof u.costUsd === "number" ? u.costUsd : (typeof u.cost === "number" ? u.cost : "unmeasured");
+  return { in: typeof u.in === "number" ? u.in : null, out: typeof u.out === "number" ? u.out : null, costUsd: cost };
+}
 class Trace {
   constructor(runDir, file, actor, model, harness) {
     this.dir = join(runDir, "trace");
@@ -77,7 +103,7 @@ class Trace {
       phase, slice, event, summary: redact(summary).slice(0, 200), outcome,
       ...(failure_class ? { failure_class } : {}),
       ...(evidence ? { evidence } : {}),
-      ...(usage ? { usage } : {}),
+      usage: normalizeUsage(usage),
       ...extra,
     };
     appendFileSync(this.path, JSON.stringify(obj) + "\n");
@@ -141,9 +167,15 @@ function makeRealAdapter(name, bin, neededFlags, probeArgs) {
       return { present: p.present, flagsOk: p.flags, status: p.present && p.flags ? "ready" : p.present ? "degraded" : "missing", modelsLikely: models ? models.size : null, note: p.versionLine };
     },
     buildCommand(prompt, opts) {
-      const base = { opencode: ["run", "--model", opts.model, "--format", "json"], claude: ["-p", "--model", opts.model, "--output-format", "json"], copilot: ["--model", opts.model, "-p"], codex: ["exec", "--model", opts.model] }[name] || [];
-      const args = [...base, ...levelArgs(name, opts.level || "L1", opts.worktree || "."), ...(name === "claude" || name === "codex" ? [] : []), prompt];
-      if (name === "claude") { const i = args.indexOf("-p"); args.splice(i + 1, 0, prompt); args.pop(); }
+      const lvl = levelArgs(name, opts.level || "L1", opts.worktree || ".");
+      let args;
+      switch (name) {
+        case "opencode": args = ["run", "--model", opts.model, "--format", "json", ...lvl, prompt]; break;
+        case "claude": args = ["-p", prompt, "--model", opts.model, "--output-format", "json", ...lvl]; break;
+        case "copilot": args = ["--model", opts.model, ...lvl, "-p", prompt]; break;
+        case "codex": args = ["exec", "--model", opts.model, ...lvl, prompt]; break;
+        default: args = [prompt];
+      }
       return { cmd: bin, args, display: `${bin} ${args.slice(0, 4).join(" ")} <prompt>` };
     },
     run(prompt, opts) {
@@ -420,6 +452,48 @@ function writeGatesRun(runDir, { slices, gates, reportOutcome, goal, type, level
   ].join("\n"));
 }
 
+function blockedBriefText(question, budget, level) {
+  return [
+    "# Brief: blocked intake", "",
+    `Goal:        ${question}`,
+    "Kind:        unknown (blocked at intake)",
+    "Type:        composed",
+    "Deliverable: none (blocked at intake)",
+    "Exit test:   none; blocked at intake",
+    `Level:       ${level || "L1"}`,
+    "Delegation:  none",
+    "Tier:        T1",
+    `Budget:      ${budget}`,
+    "Constraints: blocked at intake", "",
+    "## Source", "", question, "",
+  ].join("\n");
+}
+function writeBlockedRun(runDir, { goal, type, level, reason, sliceName, detail }) {
+  writeGatesRun(runDir, {
+    goal, type: type || "composed", level: level || "L1", reportOutcome: "blocked",
+    slices: [{ n: 1, group: "G1", role: "reader", name: sliceName || "intake", files: "-", check: "blocked record", status: "blocked", evidence: detail || reason }],
+    gates: [
+      { gate: "plan", result: "pass", evidence: "brief written; " + reason },
+      { gate: "protection", result: "pass", evidence: "no writes made" },
+      { gate: "evidence", result: "fail", evidence: "no verify run" },
+      { gate: "second-opinion", result: "fail", evidence: "author: factory-intake, reviewer: none, verdict: block" },
+      { gate: "report", result: "pass", evidence: "REPORT.md written (blocked)" },
+    ],
+  });
+}
+function writeGapRow(target, capability, evidence) {
+  const dir = join(target, "knowledge");
+  mkdirSync(dir, { recursive: true });
+  const p = join(dir, "gaps.md");
+  let text = existsSync(p) ? readFileSync(p, "utf8") : "# Gaps\n\nFormat: `G-<n> | capability | first seen | evidence | status`\n";
+  const nums = [...text.matchAll(/^G-(\d+)\s*\|/gm)].map((m) => Number(m[1]));
+  const id = `G-${(nums.length ? Math.max(...nums) : 0) + 1}`;
+  if (!text.endsWith("\n")) text += "\n";
+  text += `${id} | ${capability} | ${runStamp()} factory run | ${evidence} | candidate\n`;
+  writeFileSync(p, text);
+  return id;
+}
+
 // --------------------------------------------------------------- runJob ----
 function runJob(opts) {
   const target = resolve(opts.target || process.cwd());
@@ -431,10 +505,28 @@ function runJob(opts) {
   const live = opts.liveModels !== undefined ? opts.liveModels : (harnessName === "opencode" ? liveModels("opencode") : null);
   const triageModel = opts.model || resolveTier(harnessName === "stub" ? "opencode" : harnessName, "T1", live)[0] || "stub";
   const slug = opts.slug || slugify(opts.question);
-  const runId = `${runStamp()}-${slug}`;
-  const runDir = join(target, "runs", runId);
+  const budgetCaps = parseBudget(budget);
+  let callCount = 0, costSum = 0, budgetReason = null;
+  const runStartMs = Date.now();
+  const noteUsage = (u) => { callCount++; const n = normalizeUsage(u); if (typeof n.costUsd === "number") costSum += n.costUsd; };
+  const overBudget = () => {
+    if (budgetCaps.turns !== null && callCount >= budgetCaps.turns) return `turn cap ${budgetCaps.turns} reached`;
+    if (budgetCaps.minutes !== null && (Date.now() - runStartMs) / 60000 >= budgetCaps.minutes) return `minute cap ${budgetCaps.minutes} reached`;
+    if (budgetCaps.costUsd !== null && costSum >= budgetCaps.costUsd) return `cost cap $${budgetCaps.costUsd} reached`;
+    return null;
+  };
+  let runId = `${runStamp()}-${slug}`;
+  let runDir = join(target, "runs", runId);
+  for (let n = 2; existsSync(runDir); n++) {
+    const entries = readdirSync(runDir);
+    if (entries.length === 1 && entries[0] === "skills") break;
+    runId = `${runStamp()}-${slug}-${n}`;
+    runDir = join(target, "runs", runId);
+  }
   mkdirSync(join(runDir, "trace"), { recursive: true });
   mkdirSync(join(runDir, "evidence"), { recursive: true });
+  for (const n of discoverCandidateSkills(runDir)) if (!skills.includes(n)) skills.push(n);
+  skills.sort();
   const trace = new Trace(runDir, "run", "runner", triageModel, harnessName === "stub" ? "stub" : harnessName);
   trace.line({ phase: "intake", event: "start", summary: `run started (harness ${harnessName})`, outcome: "info", extra: { tier: "T1", route: "intake" } });
 
@@ -443,6 +535,7 @@ function runJob(opts) {
   if (opts.enrich) {
     const en = enrichRequest(adapter, triageModel, opts.question, target, runDir);
     enrichment = en.enrichment;
+    noteUsage(en.usage);
     trace.line({
       phase: "intake", event: enrichment ? "assume" : "retry",
       summary: enrichment
@@ -457,13 +550,18 @@ function runJob(opts) {
   // Intake: triage with one retry.
   let triage = null, lastErrors = [], attempts = [];
   for (let attempt = 1; attempt <= 2; attempt++) {
+    budgetReason = overBudget();
+    if (budgetReason) break;
     const prompt = triagePrompt(opts.question, skills, enrichment) +
       (attempt === 2 ? `\n\nYour previous reply was invalid: ${lastErrors.join("; ")}. Return corrected JSON only.` : "");
     let reply;
     try { reply = adapter.run(prompt, { model: triageModel, level: "L0", worktree: target, runDir, slice: 0 }); }
     catch (e) { lastErrors = [String(e.message || e)]; attempts.push({ attempt, errors: lastErrors, raw: "" }); continue; }
+    noteUsage(reply.usage);
     if (reply.pending) {
       writeFileSync(join(runDir, "INTAKE.md"), `# Intake (manual start)\n\nPrompt written to prompt-0.md. Write reply-0.txt with the triage JSON, then re-run.\n`);
+      writeFileSync(join(runDir, "BRIEF.md"), blockedBriefText(opts.question, budget, level));
+      writeBlockedRun(runDir, { goal: opts.question, level, reason: "manual start pending at intake", sliceName: "intake", detail: "manual start pending; prompt-0.md written" });
       trace.line({ phase: "intake", event: "end", summary: "manual start: prompt file written, reply pending", outcome: "blocked", failure_class: "harness-limit" });
       return { outcome: "blocked", runDir, reason: "manual-start pending" };
     }
@@ -475,10 +573,16 @@ function runJob(opts) {
     lastErrors = v.errors;
   }
   if (!triage) {
+    const unknownSkills = [...new Set(attempts.flatMap((a) => a.errors.flatMap((e) => [...String(e).matchAll(/unknown skill in chain: (\S+)/g)].map((m) => m[1]))))];
+    const gapIds = unknownSkills.map((s) => writeGapRow(target, `skill ${s} requested by triage`, `runs/${runId}`));
     writeFileSync(join(runDir, "INTAKE.md"), `# Intake blocked\n\n## Question\n\n${opts.question}\n\n## Attempts\n\n` +
-      attempts.map((a) => `### Attempt ${a.attempt}\nErrors: ${a.errors.join("; ")}\n\n\`\`\`\n${a.raw}\n\`\`\`\n`).join("\n"));
-    trace.line({ phase: "intake", event: "end", summary: "blocked at intake after 2 invalid triage replies", outcome: "blocked", failure_class: "spec" });
-    return { outcome: "blocked", runDir, reason: "invalid triage reply", attempts };
+      attempts.map((a) => `### Attempt ${a.attempt}\nErrors: ${a.errors.join("; ")}\n\n\`\`\`\n${a.raw}\n\`\`\`\n`).join("\n") +
+      (gapIds.length ? `\n## Gaps\n\n${gapIds.map((g) => `- ${g} (candidate)\n`).join("")}` : "") +
+      (budgetReason ? `\n## Budget\n\nbudget cap: ${budgetReason}\n` : ""));
+    writeFileSync(join(runDir, "BRIEF.md"), blockedBriefText(opts.question, budget, level));
+    writeBlockedRun(runDir, { goal: opts.question, level, reason: budgetReason ? `budget cap at intake: ${budgetReason}` : "blocked at intake after 2 invalid triage replies", sliceName: "intake", detail: gapIds.length ? `gap ${gapIds.join(", ")} written` : (budgetReason ? `budget cap: ${budgetReason}` : "invalid triage reply after 2 attempts") });
+    trace.line({ phase: "intake", event: "end", summary: "blocked at intake after 2 invalid triage replies" + (gapIds.length ? `; gaps ${gapIds.join(", ")}` : "") + (budgetReason ? `; budget cap: ${budgetReason}` : ""), outcome: "blocked", failure_class: "spec" });
+    return { outcome: "blocked", runDir, reason: budgetReason ? `budget cap: ${budgetReason}` : "invalid triage reply", attempts };
   }
 
   const effLevel = opts.level || triage.level || "L1";
@@ -519,23 +623,32 @@ function runJob(opts) {
   const sliceTrace = new Trace(runDir, "s1", "runner", triageModel, harnessName);
   sliceTrace.line({ phase: "build", slice: 1, event: "start", summary: "slice 1 build started", outcome: "info" });
   const allowed = triage.deliverable && !/^[a-z ]+$/i.test(triage.deliverable) ? triage.deliverable : ".";
-  const tierModels = [...resolveTier(harnessName === "stub" ? "opencode" : harnessName, triage.tier, live), ...resolveTier(harnessName === "stub" ? "opencode" : harnessName, NEXT_TIER[triage.tier], live)];
-  const reviewModel = resolveTier(harnessName === "stub" ? "opencode" : harnessName, NEXT_TIER[triage.tier], live)[0] || tierModels[0] || triageModel;
-  let outcome = "blocked", lastVerify = null, lastVerdict = "block", commitSha = null, attemptsUsed = 0, lastProtection = null, protNote = "";
+  const effHarness = harnessName === "stub" ? "opencode" : harnessName;
+  const tierList = resolveTier(effHarness, triage.tier, live);
+  const nextList = resolveTier(effHarness, NEXT_TIER[triage.tier], live);
+  let outcome = "blocked", lastVerify = null, lastVerdict = "block", commitSha = null, attemptsUsed = 0, lastProtection = null, protNote = "", buildModelUsed = triageModel, reviewModelUsed = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
+    budgetReason = overBudget();
+    if (budgetReason) {
+      sliceTrace.line({ phase: "build", slice: 1, event: "block", summary: `budget cap: ${budgetReason}`, outcome: "blocked", failure_class: "spec" });
+      break;
+    }
     attemptsUsed = attempt;
-    const model = attempt === 3 ? (tierModels[1] || tierModels[0] || triageModel) : (tierModels[0] || triageModel);
+    const model = attempt === 3 ? (nextList[0] || tierList[0] || triageModel) : (tierList[0] || triageModel);
+    buildModelUsed = model;
     const buildPrompt = [
       "# Factory slice", `Goal: ${triage.goal}`, `Deliverable: ${triage.deliverable}`,
       "Edit only these paths: " + allowed, `Level: ${effLevel}`,
-      "Skill chain:", ...triage.chain.map((s) => "\n--- skill " + s + " ---\n" + skillText(s).slice(0, 20000)),
+      "Skill chain:", ...triage.chain.map((s) => "\n--- skill " + s + " ---\n" + skillText(s, runDir).slice(0, 20000)),
       attempt > 1 ? (protNote || "\nPrevious attempt failed. Fix the cause; do not repeat a failed approach.") : "",
     ].join("\n");
     sliceTrace.model = model;
     const built = adapter.run(buildPrompt, { model, level: effLevel, worktree, runDir, slice: 1 });
+    noteUsage(built.usage);
     if (built.pending) {
       trace.line({ phase: "build", slice: 1, event: "block", summary: "manual start pending (prompt file)", outcome: "blocked", failure_class: "harness-limit" });
-      writeFileSync(join(runDir, "REPORT.md"), `# Report: ${runId}\n\nSlices: 0/1 -> blocked\n`);
+      writeBlockedRun(runDir, { goal: triage.goal, type: triage.type, level: effLevel, reason: "manual start pending at build", sliceName: slugify(triage.goal), detail: "manual start pending; prompt file written" });
+      if (wt.worktree) git(target, ["worktree", "remove", "--force", worktree]);
       return { outcome: "blocked", runDir, triage, reason: "manual-start pending" };
     }
     sliceTrace.line({ phase: "build", slice: 1, event: "handoff", summary: `adapter call done (attempt ${attempt})`, outcome: built.exitCode === 0 ? "info" : "fail", ...(built.exitCode !== 0 ? { failure_class: "environment" } : {}), usage: built.usage || undefined });
@@ -561,11 +674,14 @@ function runJob(opts) {
     const diffText = redact((diffRes.stdout || "") + (git(worktree, ["diff", "HEAD"]).stdout || "")).slice(0, 12000);
     const reviewPrompt = ["# Review", `Goal: ${triage.goal}`, `Exit test evidence: ${redact((verifyResult.stdout || "") + (verifyResult.stderr || "")).slice(0, 3000)}`,
       "Diff (stat + patch):", diffText, "", "Reply JSON only: {\"verdict\":\"ship|ship with notes|block\",\"summary\":\"one sentence\"}"].join("\n");
+    const reviewModel = [...nextList, ...tierList, triageModel].find((m) => m && m !== model) || model;
+    reviewModelUsed = reviewModel;
     const reviewed = adapter.run(reviewPrompt, { model: reviewModel, level: "L0", worktree, runDir, slice: 1 });
+    noteUsage(reviewed.usage);
     const rv = parseJsonReply(reviewed.text);
     lastVerdict = rv?.verdict === "ship" || rv?.verdict === "ship with notes" ? rv.verdict : "block";
     sliceTrace.model = reviewModel;
-    sliceTrace.line({ phase: "review", slice: 1, event: "gate", summary: `review verdict ${lastVerdict} (attempt ${attempt})`, outcome: lastVerdict === "block" ? "fail" : "pass", usage: reviewed.usage || undefined });
+    sliceTrace.line({ phase: "review", slice: 1, event: "gate", summary: `review verdict ${lastVerdict} (attempt ${attempt})`, outcome: lastVerdict === "block" ? "fail" : "pass", usage: reviewed.usage || undefined, extra: { authorModel: model, reviewerModel: reviewModel, reviewerCallModel: reviewed.model || reviewModel } });
     sliceTrace.model = model;
     if (lastVerdict !== "block") { outcome = effLevel === "L0" ? "blocked" : "done"; break; }
   }
@@ -599,7 +715,7 @@ function runJob(opts) {
 
   const evText = lastVerify ? `verify -> exit:${lastVerify.exit} ${lastVerify.out}` : "no verify run";
   const sliceStatus = outcome === "done" ? "done" : "blocked";
-  const sliceEvidence = outcome === "done" ? `${evText}; review verdict: ${lastVerdict}; ${landingNote}` : `${evText}; review verdict: ${lastVerdict}; ${landingNote}; attempts: ${attemptsUsed}`;
+  const sliceEvidence = outcome === "done" ? `${evText}; review verdict: ${lastVerdict}; ${landingNote}; budget: ${budget}` : `${evText}; review verdict: ${lastVerdict}; ${landingNote}; attempts: ${attemptsUsed}; budget: ${budget}${budgetReason ? `; budget cap: ${budgetReason}` : ""}`;
   writeGatesRun(runDir, {
     goal: triage.goal, type: triage.type, level: effLevel, reportOutcome: outcome,
     slices: [{ n: 1, group: "G1", role: "writer", name: slugify(triage.goal), files: allowed, check: triage.exitTest, status: sliceStatus, evidence: sliceEvidence }],
@@ -607,7 +723,7 @@ function runJob(opts) {
       { gate: "plan", result: "pass", evidence: "brief has exit test; one slice" },
       { gate: "protection", result: lastProtection && !lastProtection.ok ? "fail" : "pass", evidence: lastProtection ? (lastProtection.ok ? `diff checked: ${lastProtection.changed.length} changed, 0 violations${lastProtection.note ? "; " + lastProtection.note : ""}` : `violations: ${lastProtection.violations.join("; ")}`) : "worktree isolated; level " + effLevel },
       { gate: "evidence", result: lastVerify?.exit === 0 ? "pass" : "fail", evidence: evText },
-      { gate: "second-opinion", result: outcome === "done" ? "pass" : "fail", evidence: `author: factory-s1-${harnessName}, reviewer: factory-review-${harnessName}, verdict: ${lastVerdict}` },
+      { gate: "second-opinion", result: outcome === "done" ? "pass" : "fail", evidence: `author: ${harnessName}:${buildModelUsed}, reviewer: ${harnessName}:${reviewModelUsed || buildModelUsed}, verdict: ${lastVerdict}` },
       { gate: "report", result: "pass", evidence: "REPORT.md written by runner" },
     ],
   });
@@ -625,7 +741,8 @@ function doctorAll(adapters) {
     const d = a.doctor();
     const tiers = TIERS[n] ? Object.keys(TIERS[n]).filter((k) => /^T[123]$/.test(k)).map((t) => `${t}:${resolveTier(n, t, d.modelsLikely ? liveModels(n) : null).length || "?"}`).join(" ") : "-";
     const configs = ["opencode", "claude", "copilot"].includes(n) ? "" : "";
-    return { name: n, status: d.status, present: d.present, flagsOk: d.flagsOk, models: d.modelsLikely, tiers, note: d.note };
+    const unverified = !d.modelsLikely && d.present && ["claude", "copilot", "codex"].includes(n);
+    return { name: n, status: d.status, present: d.present, flagsOk: d.flagsOk, models: d.modelsLikely, tiers, note: unverified ? `${d.note} (models unverified)`.trim() : d.note };
   });
   return rows;
 }
@@ -633,6 +750,7 @@ function doctorAll(adapters) {
 // --------------------------------------------------------------- adopt -----
 function adopt(target, verifyCmd) {
   const dir = resolve(target);
+  if (existsSync(join(dir, "knowledge", "adoption.md"))) return { dir, baseline: "refused - adoption.md exists", verifyExit: 1, refused: true };
   mkdirSync(join(dir, "knowledge"), { recursive: true });
   const stackBits = [];
   if (existsSync(join(dir, "package.json"))) stackBits.push("Node (package.json present)");
@@ -699,16 +817,16 @@ function explain(runDir) {
 // ----------------------------------------------------------------- eval ----
 function traceUsage(runDir) {
   const p = join(runDir, "trace", "run.jsonl");
-  if (!existsSync(p)) return { in: 0, out: 0, retries: 0 };
-  let inn = 0, out = 0, retries = 0;
+  if (!existsSync(p)) return { in: 0, out: 0, retries: 0, unmeasured: 0 };
+  let inn = 0, out = 0, retries = 0, unmeasured = 0;
   for (const line of readFileSync(p, "utf8").split("\n").filter(Boolean)) {
     try {
       const o = JSON.parse(line);
-      if (o.usage) { inn += o.usage.in || 0; out += o.usage.out || 0; }
+      if (o.usage) { inn += o.usage.in || 0; out += o.usage.out || 0; if (o.usage.costUsd === "unmeasured") unmeasured++; }
       if (o.event === "retry") retries++;
     } catch { /* skip */ }
   }
-  return { in: inn, out, retries };
+  return { in: inn, out, retries, unmeasured };
 }
 function evalGolden(opts = {}) {
   const goldenPath = join(FACTORY_ROOT, "evals", "golden.json");
@@ -748,7 +866,7 @@ function evalGolden(opts = {}) {
       const accepted = r.outcome === "brief" || r.outcome === "done" || r.outcome === "candidate";
       const pass = accepted && fm === ft;
       const u = traceUsage(r.runDir);
-      results.push({ id: entry.id, pass, accepted, outcome: r.outcome, tier: t.tier || null, fields: `${fm}/${ft}`, in: u.in, out: u.out, retries: u.retries, ms: Date.now() - startedMs, runDir: r.runDir });
+      results.push({ id: entry.id, pass, accepted, outcome: r.outcome, tier: t.tier || null, fields: `${fm}/${ft}`, in: u.in, out: u.out, retries: u.retries, unmeasured: u.unmeasured || 0, ms: Date.now() - startedMs, runDir: r.runDir });
       rmSync(target, { recursive: true, force: true });
     } catch (e) {
       results.push({ id: entry.id, pass: false, accepted: false, outcome: "error", tier: null, fields: "0/0", in: 0, out: 0, retries: 0, ms: Date.now() - startedMs, error: String(e.message || e) });
@@ -763,9 +881,14 @@ function evalGolden(opts = {}) {
     in: results.reduce((a, x) => a + x.in, 0),
     out: results.reduce((a, x) => a + x.out, 0),
     retries: results.reduce((a, x) => a + x.retries, 0),
+    unmeasured: results.reduce((a, x) => a + (x.unmeasured || 0), 0),
     ms: results.reduce((a, x) => a + x.ms, 0),
   };
-  return { results, totals };
+  if (opts.reportDir) {
+    mkdirSync(opts.reportDir, { recursive: true });
+    writeFileSync(join(opts.reportDir, "eval-report.json"), JSON.stringify({ generated: nowTs(), totals, results: results.map(({ runDir, ...x }) => x) }, null, 2) + "\n");
+  }
+  return { results, totals, reportDir: opts.reportDir || null };
 }
 
 // ---------------------------------------------------------------- check ----
@@ -894,6 +1017,74 @@ function runFixtures() {
     check("S4i exit test never ran", !sliceTraceText.includes("exit test attempt"), "");
     check("S4i nothing landed in target", !existsSync(join(dir, "marker.txt")) && !existsSync(join(dir, "secrets.txt")), "");
 
+    // S4j: attempt 3 escalates to the NEXT tier first model
+    dir = tmpGitRepo();
+    const stubJ = makeStubAdapter([{ reply: { ...TRIAGE_ARTEFACT, tier: "T1", exitTest: "test -f never.txt" } }, { reply: {} }, { reply: {} }, { reply: {} }]);
+    r = runJob({ target: dir, question: "add marker", adapter: stubJ, harness: "stub", liveModels: null, slug: "esc" });
+    check("S4j attempt 3 uses next tier model", r.outcome === "blocked" && stubJ.calls[3]?.model === resolveTier("opencode", "T2", null)[0], JSON.stringify(stubJ.calls.map((c) => c.model)));
+
+    // S4k: turn budget cap stops the run before the build call
+    dir = tmpGitRepo();
+    const stubK = makeStubAdapter([{ reply: TRIAGE_ARTEFACT }, { reply: { done: true }, writeFiles: { "marker.txt": "ok\n" } }, { reply: { verdict: "ship" } }]);
+    r = runJob({ target: dir, question: "add marker", adapter: stubK, harness: "stub", liveModels: null, budget: "1 tool calls", slug: "bud" });
+    check("S4k budget cap blocks before build", r.outcome === "blocked" && stubK.calls.length === 1 && readFileSync(join(r.runDir, "RUN.md"), "utf8").includes("budget cap"), `${r.outcome} calls=${stubK.calls.length}`);
+
+    // S4l: candidate skill discovered from runs/<id>/skills; unknown skill writes a gap row
+    dir = join(root, "cand"); mkdirSync(dir, { recursive: true });
+    const candRunDir = join(dir, "runs", `${runStamp()}-cand`);
+    mkdirSync(join(candRunDir, "skills", "my-skill"), { recursive: true });
+    writeFileSync(join(candRunDir, "skills", "my-skill", "SKILL.md"), "---\nname: my-skill\ndescription: Candidate proof skill. Use when a fixture needs it.\n---\n# my-skill\n");
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: { ...TRIAGE_ARTEFACT, chain: ["my-skill", "verifying-changes"] } }]), harness: "stub", liveModels: null, triageOnly: true, slug: "cand" });
+    check("S4l candidate skill accepted", r.outcome === "brief", r.outcome);
+    dir = join(root, "gapx"); mkdirSync(dir, { recursive: true });
+    const gapTriage = { ...TRIAGE_ARTEFACT, chain: ["nope-skill", "verifying-changes"] };
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: gapTriage }, { reply: gapTriage }]), harness: "stub", liveModels: null, slug: "gapx" });
+    const gapsText = existsSync(join(dir, "knowledge", "gaps.md")) ? readFileSync(join(dir, "knowledge", "gaps.md"), "utf8") : "";
+    check("S4l unknown skill writes candidate gap", r.outcome === "blocked" && gapsText.includes("nope-skill") && gapsText.includes("candidate"), gapsText.slice(0, 200));
+
+    // S4m: blocked intake and manual paths write checker-valid records
+    dir = join(root, "blk"); mkdirSync(dir, { recursive: true });
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ text: "x" }, { text: "y" }]), harness: "stub", liveModels: null, slug: "blk" });
+    const crm = spawnSync(process.execPath, [join(FACTORY_ROOT, "scripts", "check-run.mjs"), r.runDir], { encoding: "utf8" });
+    check("S4m intake-blocked passes checker", r.outcome === "blocked" && crm.status === 0 && existsSync(join(r.runDir, "BRIEF.md")) && existsSync(join(r.runDir, "RUN.md")) && existsSync(join(r.runDir, "REPORT.md")), `${r.outcome} checker:${crm.status} ${crm.stdout} ${crm.stderr}`);
+    dir = join(root, "man"); mkdirSync(dir, { recursive: true });
+    r = runJob({ target: dir, question: "add marker", adapter: makePromptFileAdapter(), harness: "prompt-file", liveModels: null, slug: "man" });
+    const crman = spawnSync(process.execPath, [join(FACTORY_ROOT, "scripts", "check-run.mjs"), r.runDir], { encoding: "utf8" });
+    check("S4m manual-pending passes checker", r.outcome === "blocked" && crman.status === 0 && existsSync(join(r.runDir, "BRIEF.md")), `${r.outcome} checker:${crman.status} ${crman.stdout} ${crman.stderr}`);
+
+    // S4n: usage reads unmeasured; reviewer model differs from build model, real IDs recorded
+    dir = tmpGitRepo();
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: TRIAGE_ARTEFACT }, { reply: { done: true }, writeFiles: { "marker.txt": "ok\n" } }, { reply: { verdict: "ship", summary: "ok" } }]), harness: "stub", liveModels: null, slug: "ids" });
+    const traceLines = readFileSync(join(r.runDir, "trace", "run.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const opLine = readFileSync(join(r.runDir, "RUN.md"), "utf8").split("\n").find((l) => l.includes("second-opinion")) || "";
+    const buildModel = resolveTier("opencode", "T2", null)[0], reviewModelExp = resolveTier("opencode", "T3", null)[0];
+    check("S4n usage unmeasured in trace", traceLines.every((l) => l.usage && l.usage.costUsd === "unmeasured"), JSON.stringify(traceLines[0]?.usage));
+    check("S4n reviewer differs and IDs recorded", opLine.includes(`author: stub:${buildModel}`) && opLine.includes(`reviewer: stub:${reviewModelExp}`) && buildModel !== reviewModelExp, opLine);
+
+    // S3C: Copilot flags precede -p <prompt>; Claude prompt sits right after -p
+    const cop = ADAPTER_FACTORIES.copilot().buildCommand("prompt", { model: "m", level: "L1", worktree: root });
+    check("S3C copilot arg order", cop.args[cop.args.length - 2] === "-p" && cop.args[cop.args.length - 1] === "prompt" && cop.args.indexOf("--add-dir") < cop.args.indexOf("-p"), cop.args.join(" "));
+    const cla = ADAPTER_FACTORIES.claude().buildCommand("prompt", { model: "m", level: "L1", worktree: root });
+    check("S3C claude prompt after -p", cla.args[cla.args.indexOf("-p") + 1] === "prompt", cla.args.join(" "));
+
+    // S4o: existing run folder is never reused
+    dir = join(root, "dup"); mkdirSync(dir, { recursive: true });
+    const dupDir = join(dir, "runs", `${runStamp()}-dup`);
+    mkdirSync(dupDir, { recursive: true }); writeFileSync(join(dupDir, "sentinel.txt"), "keep\n");
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: TRIAGE_ARTEFACT }]), harness: "stub", liveModels: null, triageOnly: true, slug: "dup" });
+    check("S4o run id unique, sentinel kept", r.runDir !== dupDir && readFileSync(join(dupDir, "sentinel.txt"), "utf8") === "keep\n", r.runDir);
+
+    // Doctor marks unverified model lists; adopt refuses a second write; eval writes a report
+    const docRow = doctorAll().find((x) => x.name === "claude");
+    check("S3D doctor marks claude unverified", docRow.note.includes("unverified"), docRow.note);
+    dir = join(root, "adopt2"); mkdirSync(dir, { recursive: true });
+    adopt(dir, "node --version");
+    appendFileSync(join(dir, "knowledge", "adoption.md"), "\nSENTINEL\n");
+    const ad2 = adopt(dir, "node --version");
+    check("S5b adopt refuses overwrite", ad2.refused === true && readFileSync(join(dir, "knowledge", "adoption.md"), "utf8").includes("SENTINEL"), JSON.stringify(ad2));
+    const evRep = evalGolden({ reportDir: join(root, "evalrep") });
+    check("S6r eval report lands in evidence", evRep.totals.total >= 10 && existsSync(join(root, "evalrep", "eval-report.json")), "");
+
     // S5: adopt writes adoption + delegation + pointer, baseline recorded
     dir = join(root, "adopt"); mkdirSync(dir, { recursive: true });
     const ad = adopt(dir, "node --version");
@@ -961,7 +1152,9 @@ function main(argv) {
       if (d.status === "missing") { console.error(`eval: harness CLI missing or unusable: ${harness} (run factory doctor)`); return 1; }
     }
     let out;
-    try { out = evalGolden({ live, harness, model, only, enrich: rest.includes("--enrich") }); }
+    let reportDir = join(FACTORY_ROOT, "runs", `${runStamp()}-eval-${harness}`, "evidence");
+    for (let n = 2; existsSync(reportDir); n++) reportDir = join(FACTORY_ROOT, "runs", `${runStamp()}-eval-${harness}-${n}`, "evidence");
+    try { out = evalGolden({ live, harness, model, only, enrich: rest.includes("--enrich"), reportDir }); }
     catch (e) { console.error("eval: " + e.message); return 1; }
     if (rest.includes("--json")) {
       console.log(JSON.stringify({ totals: out.totals, results: out.results.map(({ runDir, ...x }) => x) }, null, 2));

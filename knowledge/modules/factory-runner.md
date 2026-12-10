@@ -30,6 +30,17 @@ Invariants and their guards:
 - Level flags map per harness: L0 runs read-only (plan agent, plan
   permission mode with edit tools denied, read-only sandbox, denied write
   tools). Guard: S3L fixtures assert the flags in every adapter command.
+- Attempt 3 escalates to the first model of the next tier. Guard: S4j
+  fixture reads the stub call models.
+- Budget caps (turns, minutes, cost) parse from the brief budget text and
+  stop the slice at the first cap hit. Absent usage records as
+  `unmeasured`, never as zero. Guards: S4k and S4n fixtures.
+- Candidate skills in `runs/<id>/skills` join the skill list; an unknown
+  skill writes a candidate gap row. Guard: S4l fixture.
+- Blocked intake and manual paths write a complete BRIEF/RUN/REPORT set.
+  Guard: S4m fixtures run the checker on both paths.
+- The reviewer model differs from the build model, and the gate evidence
+  records the real harness:model identities. Guard: S4n fixture.
 
 Gotchas:
 
@@ -41,4 +52,4 @@ Gotchas:
 
 Design: `runs/20261210-runner-mvp/DESIGN.md`.
 
-Basis: scripts/factory.mjs@4ea817a3911d, scripts/check-run.mjs@8bd9fd0dc7de
+Basis: scripts/factory.mjs@306e7ea9c8b9, scripts/check-run.mjs@8bd9fd0dc7de
