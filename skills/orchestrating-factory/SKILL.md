@@ -25,6 +25,14 @@ Track this checklist:
 
 ## Start a run
 
+**Runner first.** Read `Runner:` in `knowledge/adoption.md`. When it names
+`scripts/factory.mjs`, or `node <factory>/scripts/factory.mjs doctor` passes
+(see [running-the-factory](../running-the-factory/SKILL.md) for resolving
+`<factory>`), delegate execution to that skill and do not hand-run the steps
+below. Your job becomes the review duties: read `REPORT.md`, re-run
+`scripts/check-run.mjs`, and report the checked outcome. The steps below are
+the manual fallback for a repo or harness with no runner.
+
 1. Create `runs/<YYYYMMDD>-<slug>/` at the repo root. Keep it local while the run is open. Commit `BRIEF.md`, `RUN.md`, `REPORT.md` and `trace/*.jsonl` with the change they prove, so a reviewer can audit the evidence. Never commit scratch output or `evidence/`.
 2. Write `BRIEF.md` from the request: goal, type, deliverable, exit test, level, delegation, constraints.
 3. Run `adopt` when `knowledge/adoption.md` is missing. Start the trace with [tracing-runs](../tracing-runs/SKILL.md): one `start` line in `trace/run.jsonl`, then one line for each assumption, gate, retry and block.
@@ -116,5 +124,6 @@ Resume by reading the brief and the record, then continuing at the first row tha
 - [writing-docs](../writing-docs/SKILL.md) runs the write station and derives a changelog from history.
 - [auditing-code](../auditing-code/SKILL.md) is the audit station, with triage and re-audit, plus the scheduled whole-repo pass.
 - [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) runs the final curate phase.
+- [running-the-factory](../running-the-factory/SKILL.md) executes this loop through `scripts/factory.mjs` when a runner is present.
 - [tracing-runs](../tracing-runs/SKILL.md) records the history of the run, so a failure can be traced in any harness.
 - [authoring-skills](../authoring-skills/SKILL.md) writes the skill when a gap's procedure passed its check, or when the same wall is hit twice.

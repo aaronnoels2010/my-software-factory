@@ -1,6 +1,6 @@
 ---
 name: running-the-factory
-description: Runs an unattended job through the factory runner CLI, then reports the checked outcome. Use when the user asks to run a job through the factory, delegate work unattended, or execute a request without staying in the loop.
+description: Executes the factory runner CLI for a prepared request and reports the checked outcome. Use when the user names the factory runner or its CLI, or when orchestrating-factory delegates execution to it.
 ---
 
 # Running the factory
