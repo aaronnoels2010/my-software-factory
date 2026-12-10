@@ -49,3 +49,16 @@ Checker gap, confirmed by reading `scripts/check-run.mjs:152-157`:
 - The review loop found defects in my own new code in every round. A reader who trusts the 4 clean-looking checks of round 1 would have shipped a wrapper that hangs on `| head`.
 - The first test of the `--check` fix used a bad command, and the code was right. I fixed the test.
 - The trace of this run for slices 1 to 3 was written after the fact. The `start` line says so. The last `end` line (seq 22) replaces the earlier one (seq 14).
+
+## Re-review addendum (2026-12-10)
+
+A fresh-context independent reviewer re-reviewed the final `scripts/trace.mjs` after the round 4 fixes. Verdict: **ship with notes**. No blockers. The `second-opinion` gate moves to pass and slice 2 moves to done.
+
+Risks recorded for follow-up fixes, none blocking:
+
+- Redaction bounds leak secrets: a Digest `response` value (`scripts/trace.mjs:58`), a URL password longer than 200 characters (`scripts/trace.mjs:57`, reproduced at 250), and `--user` at start of text or attached `-uuser:pass` (`scripts/trace.mjs:66`). The report text above overstates the `Authorization` scheme and `--user` coverage on the same point.
+- Flags can supply a missing head identity (`actor`, `model`, `harness`) at `scripts/trace.mjs:234`. A `{}` first line then accepts events, and `verify` reports problems on line 1 after the fact.
+- The lock owner check and removal race at `scripts/trace.mjs:167`. A stale-break successor lock can fall to a late removal by the old holder.
+- `verify` does not guard the trace folder read at `scripts/trace.mjs:439`. An unreadable folder exits 70 instead of one reported problem with exit 1.
+
+Evidence: `node scripts/trace.mjs --check` exit 0 in the review; the reviewer's reproduction script confirmed the identity override, the exit 70 case, and the three redaction leaks.

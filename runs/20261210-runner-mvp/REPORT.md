@@ -17,3 +17,21 @@ Cost:        0 subagents; 0 live model calls in verification (stub fixtures and 
 Gaps:        G-1 (CI pipeline) closed by .github/workflows/verify.yml once pushed; Codex live probe open until binary installed
 Curated:     knowledge/adoption.md Runner/Tiers lines updated (file also carries uncommitted tracing-run lines; left for the tracing commit); module page knowledge/modules/factory-runner.md added
 Not verified: no live model run through a real adapter in this session (doctor probes are local CLI checks only); no independent second-opinion review; CI workflow not run on GitHub (no push at L1); knowledge-mcp reports 1 stale Basis entry (pre-existing pattern)
+
+## Review addendum (2026-12-10)
+
+A fresh-context independent reviewer ran the second-opinion review. Verdict: **block**. The `second-opinion` gate stays fail and this run stays blocked. All stub fixtures still exit 0.
+
+Blockers, all in `scripts/factory.mjs` unless noted:
+
+- Attempt 3 takes the second model in the same tier, so tier escalation fails for multi-entry tiers (`scripts/factory.mjs:488`).
+- Run-local candidate skills under `runs/<id>/skills` stay undiscovered, and an unknown skill errors with no gap ID (`scripts/factory.mjs:276`).
+- Budget stays free text with no parsed cap and no stop rule (`scripts/factory.mjs:396`).
+- Absent usage vanishes from the trace instead of reading `unmeasured` (`scripts/factory.mjs:197`).
+- Intake-blocked and manual-pending paths write no valid BRIEF/RUN/REPORT set, so `scripts/check-run.mjs:62` fails them (`scripts/factory.mjs:443`).
+- The protection gate always passes, and landing commits each changed file outside `runs/` with no allowlist check (`scripts/factory.mjs:562`).
+- Claude gets no level flags and Copilot gets only `--add-dir`, so L0 triage runs edit-capable (`scripts/factory.mjs:109`).
+- Copilot args place `--add-dir` between `-p` and the prompt, between flags and prompt in the wrong order (`scripts/factory.mjs:112`).
+- For T3 the reviewer model equals the build model, and author/reviewer strings are fixed synthetic names, not recorded call IDs (`scripts/factory.mjs:489`).
+
+Acceptance: items 1 and 8 met. Items 2, 3, 4, 5, 6, 7, 9, and 10 not met. The fixes need a follow-up build run; this addendum is the finding record for that run.

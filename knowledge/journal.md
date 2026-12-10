@@ -33,3 +33,4 @@ Format: `YYYY-MM-DD | module | fact in one sentence | path:line`
 2026-12-10 | skill-library | running-the-factory added: the CLI runner is now call-able by skill description in any harness; linked into both harness folders. | skills/running-the-factory/SKILL.md:1
 2026-12-10 | orchestrating-factory | Runner-first rule: orchestration delegates execution to running-the-factory when a runner passes doctor, and runs the loop manually only as fallback. | skills/orchestrating-factory/SKILL.md:28
 2026-12-10 | knowledge | Curation pass: 0 stale Basis entries and 35 fresh pairs; G-1 proven by green CI run 48560965299; Q-1 to Q-3 closed for factory runs by the D2 injection rule and Q-4 answered yes from the link script loop. | knowledge/gaps.md:10
+2026-12-10 | orchestrating-factory | Item 1 reviews: trace re-review ships with notes and closes slice 2; runner review blocks on 9 factory.mjs defects against the design acceptance items. | runs/20261210-tracing-runs/RUN.md:23

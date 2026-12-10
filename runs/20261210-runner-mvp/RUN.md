@@ -27,7 +27,7 @@ and the delegation defaults on 2026-12-10.
 | plan | pass | BRIEF.md has exit test; slices sequential, one writer per path |
 | protection | pass | level L1; no push, no deploy; secrets scanned by checker v2 |
 | evidence | pass | node scripts/factory.mjs --check -> exit:0; node scripts/check-run.mjs --check -> exit:0; full verify line re-run at report |
-| second-opinion | fail | author: factory-runner-build, reviewer: pending-owner-review, verdict: block (no independent reviewer ran in-session; owner review pending) |
+| second-opinion | fail | author: factory-runner-build, reviewer: fresh-context independent review 2026-12-10, verdict: block; 9 blockers in scripts/factory.mjs (tier escalation, candidate discovery, budget enforcement, unmeasured usage, blocked-path records, protection gate, harness permission flags, Copilot arg order, reviewer identity); acceptance items 1 and 8 met, 2-7 and 9-10 not met; fixes tracked in REPORT.md addendum |
 | report | pass | REPORT.md written; checker accepts blocked outcome |
 
 ## Decisions and assumptions

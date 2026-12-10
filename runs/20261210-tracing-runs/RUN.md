@@ -9,7 +9,7 @@ Level:   L1
 | # | Group | Role | Slice | Files | Check | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | G1 | writer | design note | runs/20261210-tracing-runs/DESIGN.md | note holds context, goals, non-goals, design, alternatives, risks, open questions | done | DESIGN.md written; spec review 3 passed it with notes, all note-level findings applied |
-| 2 | G2 | writer | trace tool, tests first | scripts/trace.mjs, .gitignore | node scripts/trace.mjs --check red before the code, green after | blocked | self test green (evidence/run-15.txt); every fix has a test that fails without it (mutations all caught); review round 3 block (two high defects, reproduced and fixed), round 4 block (deadline defect, fixed after, not re-reviewed) |
+| 2 | G2 | writer | trace tool, tests first | scripts/trace.mjs, .gitignore | node scripts/trace.mjs --check red before the code, green after | done | self test green (evidence/run-15.txt); every fix has a test that fails without it (mutations all caught); review round 3 block (two high defects, reproduced and fixed), round 4 block (deadline defect, fixed after); re-review 2026-12-10 by a fresh-context reviewer: ship with notes, no blockers, 6 risks recorded in REPORT.md addendum |
 | 3 | G3 | writer | tracing-runs skill and wiring | skills/tracing-runs, skills/orchestrating-factory/SKILL.md, AGENTS.md, skills/README.md | node scripts/check-skills.mjs ok with 28 skills | done | check-skills ok - 28 skills; trace evidence/run-6.txt; spec review 3: ship with notes, notes applied |
 | 4 | G4 | writer | knowledge curation | knowledge/MAP.md, knowledge/modules/tracing.md, knowledge/adoption.md, knowledge/journal.md | node scripts/knowledge-mcp.mjs --check shows 0 stale | done | knowledge-mcp --check ok, 0 stale; repo-map verify 33 of 33 fresh; trace evidence/run-7.txt and run-8.txt |
 
@@ -20,7 +20,7 @@ Level:   L1
 | plan | pass | brief has an exit test; four slices, one writer per path, run one after the other |
 | protection | pass | no protected path, no secret, no push, no commit; level L1 |
 | evidence | pass | trace.mjs --check ok, check-skills ok, knowledge-mcp --check ok, repo-map verify ok (trace evidence/run-15 to run-18), sample run passes trace.mjs verify (trace/run.jsonl, 22 lines) |
-| second-opinion | fail | author: claude-sonnet-5-5, reviewer: sonnet-code-reviewer and haiku-spec-reviewer, verdict: block; four rounds (the fourth approved by the user), last verdict block; fixes after it are not re-reviewed |
+| second-opinion | pass | author: claude-sonnet-5-5, reviewer: fresh-context independent re-review 2026-12-10 (after sonnet-code-reviewer and haiku-spec-reviewer rounds 1-4), verdict: ship with notes; no blockers; 6 risks (redaction bounds, identity override, lock race, verify guard) recorded in REPORT.md addendum as follow-up fixes |
 | report | pass | REPORT.md written; node scripts/check-run.mjs exits 1 with one problem only: it forbids a report while a gate is not pass (see REPORT.md, open findings) |
 
 ## Decisions and assumptions
