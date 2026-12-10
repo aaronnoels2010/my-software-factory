@@ -54,6 +54,10 @@ List every path a writer may touch, including a manifest or lockfile.
 
 Result: `pass`, `fail` or `pending`. A pass carries evidence.
 `second-opinion` evidence reads: `author: <id>, reviewer: <id>, verdict: ship|ship with notes|block`.
+From 2026-12-10, the `evidence` gate pass carries a stored exit result:
+`<command> -> exit:<n> evidence/<file>` (checker v2 enforces this).
+A `blocked`/`failed` report is a valid end state: gates may be `fail` or
+`pending` when the report outcome on the Slices line is not `done`.
 
 ## Decisions and assumptions
 
