@@ -799,4 +799,4 @@ function main(argv) {
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 if (isMain) process.exit(main(process.argv.slice(2)));
-export { runJob, doctorAll, adopt, explain, evalGolden, makeStubAdapter, validateTriage, parseJsonReply, resolveTier };
+export { runJob, doctorAll, adopt, explain, evalGolden, makeStubAdapter, validateTriage, parseJsonReply, resolveTier, ADAPTER_FACTORIES };
