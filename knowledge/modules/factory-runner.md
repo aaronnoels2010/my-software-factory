@@ -24,6 +24,12 @@ Invariants and their guards:
 - Owner decisions end `candidate`. Guard: S8 fixture; `knowledge/delegation.md`.
 - Landing is an L1 local commit via a runner branch and fast-forward merge.
   Guard: S4g fixture asserts the commit lands on the target branch.
+- The protection gate diffs the worktree before the exit test and again at
+  landing. Writes outside the deliverable or onto a `Protected:` path fail
+  the gate, block the run, and land nothing. Guard: S4i fixture.
+- Level flags map per harness: L0 runs read-only (plan agent, plan
+  permission mode with edit tools denied, read-only sandbox, denied write
+  tools). Guard: S3L fixtures assert the flags in every adapter command.
 
 Gotchas:
 
@@ -35,4 +41,4 @@ Gotchas:
 
 Design: `runs/20261210-runner-mvp/DESIGN.md`.
 
-Basis: scripts/factory.mjs@6bb4ac398090, scripts/check-run.mjs@8bd9fd0dc7de
+Basis: scripts/factory.mjs@4ea817a3911d, scripts/check-run.mjs@8bd9fd0dc7de

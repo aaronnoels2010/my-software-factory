@@ -101,16 +101,22 @@ function captureEvidence(runDir, trace, { phase, slice, label, result }) {
 }
 const spawnCapture = (cmd, args, opts = {}) => {
   const t0 = Date.now();
-  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: opts.timeoutMs || 300000, maxBuffer: 10 * 1024 * 1024, cwd: opts.cwd, input: opts.input });
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: opts.timeoutMs || 300000, maxBuffer: 10 * 1024 * 1024, cwd: opts.cwd, input: opts.input, env: opts.env });
   return { status: r.status ?? (r.error ? 126 : -1), stdout: r.stdout || "", stderr: (r.stderr || "") + (r.error ? String(r.error.message || r.error) : ""), ms: Date.now() - t0 };
 };
 
 // -------------------------------------------------------------- adapters ---
 function levelArgs(name, level, worktree) {
+  const lvl = level || "L1";
   switch (name) {
-    case "opencode": return level === "L0" ? ["--agent", "plan"] : ["--auto"];
-    case "copilot": return ["--add-dir", worktree];
-    case "codex": return ["--sandbox", level === "L0" ? "read-only" : "workspace-write"];
+    case "opencode": return lvl === "L0" ? ["--agent", "plan"] : ["--auto"];
+    case "claude": return lvl === "L0"
+      ? ["--permission-mode", "plan", "--disallowedTools", "Edit,Write,NotebookEdit"]
+      : ["--permission-mode", "acceptEdits"];
+    case "copilot": return lvl === "L0"
+      ? ["--add-dir", worktree, "--deny-tool", "write,edit,shell"]
+      : ["--add-dir", worktree, "--allow-all-tools"];
+    case "codex": return ["--sandbox", lvl === "L0" ? "read-only" : "workspace-write"];
     default: return [];
   }
 }
@@ -352,6 +358,34 @@ function briefText(t, question, budget) {
 // ------------------------------------------------------------------- git ---
 const git = (cwd, args) => spawnCapture("git", args, { cwd, timeoutMs: 60000 });
 const isGitRepo = (dir) => existsSync(join(dir, ".git")) && git(dir, ["rev-parse", "--git-dir"]).status === 0;
+function protectedPaths(target) {
+  const p = join(target, "knowledge", "adoption.md");
+  if (!existsSync(p)) return [];
+  const m = readFileSync(p, "utf8").match(/^Protected:\s*(.+)$/m);
+  if (!m) return [];
+  const v = m[1].trim();
+  if (!v || v === "none") return [];
+  return v.split(",").map((s) => s.trim()).filter(Boolean);
+}
+const pathUnder = (path, root) => {
+  const clean = String(root).replace(/\/+$/, "").replace(/\/\*$/, "");
+  return clean === "." || path === clean || path.startsWith(clean + "/");
+};
+function protectionCheck(worktree, { allowed, target }) {
+  if (!isGitRepo(worktree)) return { ok: true, changed: [], violations: [], note: "target is not a git worktree; no diff check possible" };
+  const st = git(worktree, ["status", "--porcelain"]);
+  if (st.status !== 0) return { ok: true, changed: [], violations: [], note: "git status failed; no diff check possible" };
+  const changed = (st.stdout || "").split("\n").filter(Boolean).map((l) => l.slice(3).trim().replace(/^"|"$/g, ""));
+  const allowList = String(allowed || ".").split(",").map((s) => s.trim()).filter(Boolean);
+  const prot = protectedPaths(target);
+  const violations = [];
+  for (const p of changed) {
+    if (p.startsWith("runs/")) continue;
+    if (prot.some((pp) => pathUnder(p, pp))) violations.push(`${p} (protected)`);
+    else if (!allowList.some((a) => pathUnder(p, a))) violations.push(`${p} (outside deliverable)`);
+  }
+  return { ok: violations.length === 0, changed, violations, note: null };
+}
 function targetWorktree(target, runDir, branch) {
   if (!isGitRepo(target)) return { dir: target, worktree: false };
   const wt = join(runDir, "wt");
@@ -487,7 +521,7 @@ function runJob(opts) {
   const allowed = triage.deliverable && !/^[a-z ]+$/i.test(triage.deliverable) ? triage.deliverable : ".";
   const tierModels = [...resolveTier(harnessName === "stub" ? "opencode" : harnessName, triage.tier, live), ...resolveTier(harnessName === "stub" ? "opencode" : harnessName, NEXT_TIER[triage.tier], live)];
   const reviewModel = resolveTier(harnessName === "stub" ? "opencode" : harnessName, NEXT_TIER[triage.tier], live)[0] || tierModels[0] || triageModel;
-  let outcome = "blocked", lastVerify = null, lastVerdict = "block", commitSha = null, attemptsUsed = 0;
+  let outcome = "blocked", lastVerify = null, lastVerdict = "block", commitSha = null, attemptsUsed = 0, lastProtection = null, protNote = "";
   for (let attempt = 1; attempt <= 3; attempt++) {
     attemptsUsed = attempt;
     const model = attempt === 3 ? (tierModels[1] || tierModels[0] || triageModel) : (tierModels[0] || triageModel);
@@ -495,7 +529,7 @@ function runJob(opts) {
       "# Factory slice", `Goal: ${triage.goal}`, `Deliverable: ${triage.deliverable}`,
       "Edit only these paths: " + allowed, `Level: ${effLevel}`,
       "Skill chain:", ...triage.chain.map((s) => "\n--- skill " + s + " ---\n" + skillText(s).slice(0, 20000)),
-      attempt > 1 ? "\nPrevious attempt failed. Fix the cause; do not repeat a failed approach." : "",
+      attempt > 1 ? (protNote || "\nPrevious attempt failed. Fix the cause; do not repeat a failed approach.") : "",
     ].join("\n");
     sliceTrace.model = model;
     const built = adapter.run(buildPrompt, { model, level: effLevel, worktree, runDir, slice: 1 });
@@ -505,8 +539,18 @@ function runJob(opts) {
       return { outcome: "blocked", runDir, triage, reason: "manual-start pending" };
     }
     sliceTrace.line({ phase: "build", slice: 1, event: "handoff", summary: `adapter call done (attempt ${attempt})`, outcome: built.exitCode === 0 ? "info" : "fail", ...(built.exitCode !== 0 ? { failure_class: "environment" } : {}), usage: built.usage || undefined });
-    // Verify: the runner runs the exit test itself.
-    const verifyResult = spawnCapture("sh", ["-c", triage.exitTest], { cwd: worktree });
+    // Protection first: diff the worktree before any model-written command runs.
+    const prot = protectionCheck(worktree, { allowed, target });
+    lastProtection = prot;
+    if (!prot.ok) {
+      captureEvidence(runDir, sliceTrace, { phase: "verify", slice: 1, label: `protection check attempt ${attempt}`, result: { status: 1, stdout: "violations:\n" + prot.violations.join("\n") + "\n", stderr: "", ms: 0 } });
+      sliceTrace.line({ phase: "verify", slice: 1, event: "block", summary: `protection gate failed (attempt ${attempt}): ${prot.violations.join("; ")}`, outcome: "fail", failure_class: "model-error" });
+      protNote = `\nPrevious attempt violated the protection gate: ${prot.violations.join("; ")}. Revert those files; edit only: ${allowed}.`;
+      continue;
+    }
+    protNote = "";
+    // Verify: the runner runs the exit test itself, in a minimal environment.
+    const verifyResult = spawnCapture("sh", ["-c", triage.exitTest], { cwd: worktree, env: { PATH: process.env.PATH || "", HOME: process.env.HOME || "", TMPDIR: process.env.TMPDIR || tmpdir(), LANG: process.env.LANG || "C" } });
     lastVerify = captureEvidence(runDir, sliceTrace, { phase: "verify", slice: 1, label: `exit test attempt ${attempt}: ${triage.exitTest}`, result: verifyResult });
     if (verifyResult.status !== 0) {
       sliceTrace.line({ phase: "verify", slice: 1, event: "retry", summary: `exit test failed (attempt ${attempt})`, outcome: "fail", failure_class: "model-error" });
@@ -530,9 +574,13 @@ function runJob(opts) {
   let landingNote = "no commit (outcome not done)";
   if (outcome === "done") {
     if (wt.worktree && isGitRepo(worktree)) {
-      const status = git(worktree, ["status", "--porcelain"]);
-      const changed = (status.stdout || "").split("\n").filter(Boolean).map((l) => l.slice(3).trim().replace(/^"|"$/g, "")).filter((p) => !p.startsWith("runs/"));
-      if (changed.length) {
+      const landProt = protectionCheck(worktree, { allowed, target });
+      lastProtection = landProt;
+      const changed = landProt.changed.filter((p) => !p.startsWith("runs/"));
+      if (!landProt.ok) {
+        outcome = "blocked";
+        landingNote = `protection gate failed at landing: ${landProt.violations.join("; ")}`;
+      } else if (changed.length) {
         git(worktree, ["add", "--", ...changed]);
         const c = git(worktree, ["commit", "-m", `factory(${triage.type}): ${triage.goal.slice(0, 72)}`]);
         const head = git(worktree, ["rev-parse", "--short", "HEAD"]);
@@ -557,7 +605,7 @@ function runJob(opts) {
     slices: [{ n: 1, group: "G1", role: "writer", name: slugify(triage.goal), files: allowed, check: triage.exitTest, status: sliceStatus, evidence: sliceEvidence }],
     gates: [
       { gate: "plan", result: "pass", evidence: "brief has exit test; one slice" },
-      { gate: "protection", result: "pass", evidence: "worktree isolated; level " + effLevel },
+      { gate: "protection", result: lastProtection && !lastProtection.ok ? "fail" : "pass", evidence: lastProtection ? (lastProtection.ok ? `diff checked: ${lastProtection.changed.length} changed, 0 violations${lastProtection.note ? "; " + lastProtection.note : ""}` : `violations: ${lastProtection.violations.join("; ")}`) : "worktree isolated; level " + effLevel },
       { gate: "evidence", result: lastVerify?.exit === 0 ? "pass" : "fail", evidence: evText },
       { gate: "second-opinion", result: outcome === "done" ? "pass" : "fail", evidence: `author: factory-s1-${harnessName}, reviewer: factory-review-${harnessName}, verdict: ${lastVerdict}` },
       { gate: "report", result: "pass", evidence: "REPORT.md written by runner" },
@@ -814,6 +862,37 @@ function runFixtures() {
     const ex = explain(r.runDir);
     check("S4h failing loop blocks after retries", r.outcome === "blocked" && r.attempts === 3, `${r.outcome} attempts=${r.attempts}`);
     check("S4h explain shows model-error", ex.found && ex.text.includes("model-error"), ex.text.slice(0, 200));
+
+    // S3L: level flags per harness (L0 read-only, L1 edit-local)
+    const levelCases = [
+      ["claude", "L0", (a) => a.includes("--permission-mode") && a.includes("plan") && a.includes("--disallowedTools")],
+      ["claude", "L1", (a) => a.includes("--permission-mode") && a.includes("acceptEdits")],
+      ["copilot", "L0", (a) => a.includes("--deny-tool") && !a.includes("--allow-all-tools")],
+      ["copilot", "L1", (a) => a.includes("--allow-all-tools")],
+      ["codex", "L0", (a) => a.includes("read-only")],
+      ["opencode", "L0", (a) => a.includes("--agent") && a.includes("plan")],
+    ];
+    for (const [name, lvl, ok] of levelCases) {
+      const a = ADAPTER_FACTORIES[name]();
+      const c = a.buildCommand("prompt", { model: "m", level: lvl, worktree: root });
+      check(`S3L ${name} ${lvl} level flags`, ok(c.args.join(" ")), c.args.join(" "));
+    }
+
+    // S4i: build writes outside the deliverable and onto a protected path ->
+    // protection gate fails, exit test never runs, nothing lands.
+    dir = tmpGitRepo();
+    mkdirSync(join(dir, "knowledge"), { recursive: true });
+    writeFileSync(join(dir, "knowledge", "adoption.md"), "# Adoption\n\nStack: test\nProtected:    secrets.txt\n");
+    spawnSync("git", ["add", "-A"], { cwd: dir });
+    spawnSync("git", ["commit", "-qm", "adoption"], { cwd: dir });
+    const badWrite = { reply: {}, writeFiles: { "marker.txt": "ok\n", "secrets.txt": "x\n", "other.txt": "y\n" } };
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: { ...TRIAGE_ARTEFACT, exitTest: "test -f marker.txt" } }, badWrite, badWrite, badWrite]), harness: "stub", liveModels: null, slug: "prot" });
+    const runMd = readFileSync(join(r.runDir, "RUN.md"), "utf8");
+    const sliceTraceText = readFileSync(join(r.runDir, "trace", "s1.jsonl"), "utf8");
+    check("S4i protection violation blocks run", r.outcome === "blocked" && !r.commitSha, `${r.outcome} commit=${r.commitSha}`);
+    check("S4i protection gate fails in RUN.md", /\| protection \| fail \|/.test(runMd) && runMd.includes("secrets.txt"), runMd.split("\n").find((l) => l.includes("protection")) || "");
+    check("S4i exit test never ran", !sliceTraceText.includes("exit test attempt"), "");
+    check("S4i nothing landed in target", !existsSync(join(dir, "marker.txt")) && !existsSync(join(dir, "secrets.txt")), "");
 
     // S5: adopt writes adoption + delegation + pointer, baseline recorded
     dir = join(root, "adopt"); mkdirSync(dir, { recursive: true });
