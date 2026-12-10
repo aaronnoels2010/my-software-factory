@@ -205,7 +205,7 @@ function makeStubAdapter(replies) {
     models: () => null,
     buildCommand: () => ({ cmd: "stub", args: [], display: "stub" }),
     run(prompt, opts) {
-      this.calls.push({ prompt: prompt.slice(0, 200), model: opts.model });
+      this.calls.push({ prompt: prompt.slice(0, 200), promptTail: prompt.slice(-3000), model: opts.model });
       const r = queue.shift();
       if (!r) throw new Error("stub replies exhausted");
       if (r.writeFiles && opts.worktree) {
@@ -286,7 +286,36 @@ function validateTriage(obj, skills) {
   }
   return { errors, warnings, value: { ...obj, type: TYPE_NAMES.has(type) ? type : "composed", route: TYPE_NAMES.has(type) ? (obj.route === "composed" ? "composed" : "table") : "composed" } };
 }
-function triagePrompt(question, skills) {
+function extractIdentifiers(text) {
+  const found = new Set();
+  const patterns = [/`[^`]+`/g, /"[^"]+"/g, /[\w./-]+\.[a-z]{2,5}\b/g, /\b\d[\d,._]*\b/g, /\b[A-Z][a-zA-Z0-9]+\b/g];
+  for (const re of patterns) for (const m of String(text).matchAll(re)) found.add(m[0]);
+  return [...found];
+}
+function enrichPrompt(question) {
+  return [
+    "You prepare a request for triage. Reply with JSON only, no prose.",
+    "Do not edit, create or run anything. This step is read-only.",
+    "Restate the goal in one sentence. Name a deliverable guess. Copy every explicit",
+    "constraint verbatim. List unknowns the request leaves open. Preserve every file",
+    "path, identifier, number and quoted string from the original exactly. Add no scope.",
+    "JSON: {\"restatedGoal\":\"...\",\"deliverableGuess\":\"...\",\"constraints\":[\"...\"],\"unknowns\":[\"...\"]}",
+    "", "--- original request ---", question,
+  ].join("\n");
+}
+function enrichRequest(adapter, model, question, target, runDir) {
+  let reply;
+  try { reply = adapter.run(enrichPrompt(question), { model, level: "L0", worktree: target, runDir, slice: 0 }); }
+  catch (e) { return { enrichment: null, warnings: ["enrichment call failed: " + String(e.message || e)] }; }
+  if (reply.pending) return { enrichment: null, warnings: ["enrichment pending (manual start); triage proceeds on the original"] };
+  const obj = parseJsonReply(reply.text);
+  if (!obj || typeof obj.restatedGoal !== "string" || !obj.restatedGoal) {
+    return { enrichment: null, warnings: ["enrichment reply not valid JSON with restatedGoal; triage proceeds on the original"], usage: reply.usage };
+  }
+  const dropped = extractIdentifiers(question).filter((id) => !JSON.stringify(obj).includes(id));
+  return { enrichment: obj, warnings: dropped.length ? [`dropped identifiers: ${dropped.join(", ")}`] : [], usage: reply.usage };
+}
+function triagePrompt(question, skills, enrichment = null) {
   return [
     "You are the triage step of a factory runner. Reply with JSON only, no prose.",
     "Do not edit, create or run anything. This step is read-only, even if the question asks for a change.",
@@ -297,7 +326,8 @@ function triagePrompt(question, skills) {
     "Available skills: " + skills.join(", "),
     "", "--- triaging-requests skill ---", skillText("triaging-requests").slice(0, 8000),
     "", "--- route table ---", routeTableText().slice(0, 8000),
-    "", "--- question ---", question,
+    "", "--- question (original, primary) ---", question,
+    ...(enrichment ? ["", "--- pre-triage draft (untrusted hint; the original wins on any conflict) ---", JSON.stringify(enrichment).slice(0, 3000)] : []),
   ].join("\n");
 }
 function briefText(t, question, budget) {
@@ -374,10 +404,26 @@ function runJob(opts) {
   const trace = new Trace(runDir, "run", "runner", triageModel, harnessName === "stub" ? "stub" : harnessName);
   trace.line({ phase: "intake", event: "start", summary: `run started (harness ${harnessName})`, outcome: "info", extra: { tier: "T1", route: "intake" } });
 
+  // Stage 0 (opt-in): T1 enrichment. Advisory only; failure never blocks triage.
+  let enrichment = null;
+  if (opts.enrich) {
+    const en = enrichRequest(adapter, triageModel, opts.question, target, runDir);
+    enrichment = en.enrichment;
+    trace.line({
+      phase: "intake", event: enrichment ? "assume" : "retry",
+      summary: enrichment
+        ? `enrichment: ${enrichment.restatedGoal}${en.warnings.length ? "; " + en.warnings.join("; ") : ""}`
+        : `enrichment skipped: ${en.warnings.join("; ")}`,
+      outcome: enrichment ? "info" : "fail",
+      ...(enrichment ? {} : { failure_class: "spec" }),
+      usage: en.usage || undefined,
+    });
+  }
+
   // Intake: triage with one retry.
   let triage = null, lastErrors = [], attempts = [];
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const prompt = triagePrompt(opts.question, skills) +
+    const prompt = triagePrompt(opts.question, skills, enrichment) +
       (attempt === 2 ? `\n\nYour previous reply was invalid: ${lastErrors.join("; ")}. Return corrected JSON only.` : "");
     let reply;
     try { reply = adapter.run(prompt, { model: triageModel, level: "L0", worktree: target, runDir, slice: 0 }); }
@@ -646,7 +692,7 @@ function evalGolden(opts = {}) {
       } else {
         adapter = makeStubAdapter(entry.stubReply || []);
       }
-      const r = runJob({ target, question: entry.question, adapter, harness, liveModels: live, model: model || undefined, triageOnly: true, slug: entry.id });
+      const r = runJob({ target, question: entry.question, adapter, harness, liveModels: live, model: model || undefined, triageOnly: true, enrich: !!opts.enrich, slug: entry.id });
       const t = r.triage || {};
       let fm = 0, ft = 0;
       for (const k of ["kind", "tier", "type"]) if (entry.expect[k] !== undefined) { ft++; if (t[k] === entry.expect[k]) fm++; }
@@ -730,6 +776,19 @@ function runFixtures() {
     const proseEvidence = { ...TRIAGE_ANSWER, evidence: ["read the marker file, line one matched"] };
     r = runJob({ target: dir, question: "explain trace", adapter: makeStubAdapter([{ reply: proseEvidence }, { reply: proseEvidence }]), harness: "stub", liveModels: null, slug: "g2" });
     check("S2g prose evidence blocks", r.outcome === "blocked", r.outcome);
+
+    // S2h: enrichment draft reaches triage and lands in the trace
+    dir = join(root, "h"); mkdirSync(dir, { recursive: true });
+    const enrichReply = { restatedGoal: "create marker.txt with the line ok", deliverableGuess: "marker.txt", constraints: ["single line ok"], unknowns: [] };
+    const stubH = makeStubAdapter([{ reply: enrichReply }, { reply: TRIAGE_ARTEFACT }]);
+    r = runJob({ target: dir, question: "add marker.txt with ok inside", adapter: stubH, harness: "stub", liveModels: null, triageOnly: true, enrich: true, slug: "h" });
+    const traceH = readFileSync(join(r.runDir, "trace", "run.jsonl"), "utf8");
+    check("S2h enrichment feeds triage", r.outcome === "brief" && stubH.calls.length === 2 && stubH.calls[1].promptTail.includes("pre-triage draft") && traceH.includes("enrichment:"), r.outcome);
+
+    // S2i: invalid enrichment never blocks; triage proceeds on the original
+    dir = join(root, "i"); mkdirSync(dir, { recursive: true });
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ text: "not json" }, { reply: TRIAGE_ARTEFACT }]), harness: "stub", liveModels: null, triageOnly: true, enrich: true, slug: "i" });
+    check("S2i invalid enrichment proceeds on original", r.outcome === "brief", r.outcome);
 
     // S3: adapter command construction contains the resolved model
     for (const [name, model] of [["opencode", "opencode-go/glm-5.3-flash#low"], ["claude", "haiku"], ["copilot", "gpt-6-luna"]]) {
@@ -823,7 +882,7 @@ function main(argv) {
       if (d.status === "missing") { console.error(`eval: harness CLI missing or unusable: ${harness} (run factory doctor)`); return 1; }
     }
     let out;
-    try { out = evalGolden({ live, harness, model, only }); }
+    try { out = evalGolden({ live, harness, model, only, enrich: rest.includes("--enrich") }); }
     catch (e) { console.error("eval: " + e.message); return 1; }
     if (rest.includes("--json")) {
       console.log(JSON.stringify({ totals: out.totals, results: out.results.map(({ runDir, ...x }) => x) }, null, 2));
@@ -848,6 +907,7 @@ function main(argv) {
       target: process.cwd(), question, harness, adapter: adapter || undefined,
       level: flag("--level"), budget: flag("--budget"), slug: flag("--slug"),
       triageOnly: rest.includes("--triage-only"),
+      enrich: rest.includes("--enrich"),
       allowOwnerDecision: rest.includes("--allow-owner"),
     });
     console.log(`run: ${r.outcome} ${r.runDir}${r.reason ? " (" + r.reason + ")" : ""}`);
