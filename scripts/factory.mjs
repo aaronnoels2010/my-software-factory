@@ -108,7 +108,7 @@ const spawnCapture = (cmd, args, opts = {}) => {
 // -------------------------------------------------------------- adapters ---
 function levelArgs(name, level, worktree) {
   switch (name) {
-    case "opencode": return level === "L0" ? [] : ["--auto"];
+    case "opencode": return level === "L0" ? ["--agent", "plan"] : ["--auto"];
     case "copilot": return ["--add-dir", worktree];
     case "codex": return ["--sandbox", level === "L0" ? "read-only" : "workspace-write"];
     default: return [];
@@ -143,27 +143,54 @@ function makeRealAdapter(name, bin, neededFlags, probeArgs) {
     run(prompt, opts) {
       const c = this.buildCommand(prompt, opts);
       const r = spawnCapture(c.cmd, c.args, { cwd: opts.worktree, timeoutMs: opts.timeoutMs });
-      return { text: r.stdout + r.stderr, usage: parseUsage(r.stdout), exitCode: r.status, model: opts.model, cmd: c };
+      return { text: extractText(name, r.stdout) || (r.stdout + r.stderr), usage: parseUsage(r.stdout, name), exitCode: r.status, model: opts.model, cmd: c };
     },
     capabilities: () => ({ shell: true, edit: true, network: true }),
   };
 }
-function parseUsage(stdout) {
+function extractText(name, stdout) {
+  const raw = String(stdout || "");
+  // OpenCode --format json: one event per line; the reply is the text parts.
+  // Claude --output-format json: one object with a result string.
+  const texts = [];
+  let sawJson = false;
+  for (const line of raw.split("\n")) {
+    const t = line.trim();
+    if (!t.startsWith("{")) continue;
+    try {
+      const o = JSON.parse(t);
+      sawJson = true;
+      if (name === "opencode" && o.type === "text" && o.part?.text) texts.push(o.part.text);
+      if (name === "claude" && typeof o.result === "string") texts.push(o.result);
+    } catch { /* not an event line */ }
+  }
+  if (texts.length) return texts.join("");
+  if (sawJson && name === "claude") {
+    try { const o = JSON.parse(raw.trim()); if (typeof o.result === "string") return o.result; } catch { /* fall through */ }
+  }
+  return null;
+}
+function parseUsage(stdout, adapterName = null) {
   try {
     for (const line of String(stdout).split("\n").reverse()) {
       const t = line.trim();
       if (!t.startsWith("{")) continue;
-      const walk = (o) => {
-        if (!o || typeof o !== "object") return null;
-        if (o.usage && typeof o.usage === "object") return o.usage;
-        for (const v of Object.values(o)) { const u = walk(v); if (u) return u; }
+      const o = JSON.parse(t);
+      // OpenCode step_finish events carry part.tokens and part.cost.
+      if (adapterName === "opencode" && o.part?.tokens) {
+        return { in: o.part.tokens.input ?? null, out: o.part.tokens.output ?? null, costUsd: o.part.cost ?? null };
+      }
+      const walk = (x) => {
+        if (!x || typeof x !== "object") return null;
+        if (x.usage && typeof x.usage === "object") return x.usage;
+        for (const v of Object.values(x)) { const u = walk(v); if (u) return u; }
         return null;
       };
-      const u = walk(JSON.parse(t));
+      const u = walk(o);
       if (u) {
         const input = u.input_tokens ?? u.prompt_tokens ?? u.input ?? null;
         const output = u.output_tokens ?? u.completion_tokens ?? u.output ?? null;
-        if (input !== null || output !== null) return { in: input, out: output, costUsd: u.cost ?? u.costUsd ?? null };
+        if (input !== null || output !== null) return { in: input, out: output, costUsd: u.cost ?? u.costUsd ?? u.total_cost_usd ?? null };
       }
     }
   } catch { /* unmeasured */ }
@@ -240,13 +267,19 @@ function validateTriage(obj, skills) {
   if (!["answer", "artefact", "act"].includes(obj.kind)) errors.push("kind must be answer|artefact|act");
   const type = typeof obj.type === "string" && obj.type ? obj.type.toLowerCase() : "";
   if (!TYPE_NAMES.has(type)) warnings.push(`unknown type "${obj.type || ""}" treated as composed`);
-  if (!Array.isArray(obj.chain) || !obj.chain.length) errors.push("chain missing or empty");
-  else for (const s of obj.chain) if (!skills.includes(s)) errors.push(`unknown skill in chain: ${s}`);
+  if (!Array.isArray(obj.chain) || !obj.chain.length) {
+    const fallback = obj.kind === "answer" ? ["exploring-codebase"] : ["implementing-changes", "verifying-changes"];
+    if (fallback.every((s) => skills.includes(s))) {
+      warnings.push(`chain missing or empty; defaulted by kind to ${fallback.join(",")}`);
+      obj = { ...obj, chain: fallback };
+    } else errors.push("chain missing or empty");
+  } else for (const s of obj.chain) if (!skills.includes(s)) errors.push(`unknown skill in chain: ${s}`);
   if (!/^T[123]$/.test(obj.tier || "")) errors.push("tier must be T1|T2|T3");
   if (obj.level !== undefined && !["L0", "L1", "L2"].includes(obj.level)) errors.push("level must be L0|L1|L2");
   if (obj.kind === "answer") {
     if (!obj.answer || typeof obj.answer !== "string" || obj.answer.length < 20) errors.push("answer text missing or too short");
     if (!Array.isArray(obj.evidence) || !obj.evidence.length) errors.push("answer needs evidence citations");
+    else if (!obj.evidence.some((e) => /[\w./-]+\.[a-z]{1,5}:\d+|https?:\/\/\S+/.test(String(e)))) errors.push("answer evidence needs path:line or URL citations");
   } else if (obj.kind) {
     if (!obj.exitTest || typeof obj.exitTest !== "string") errors.push("exitTest missing for artefact/act");
     if (!obj.deliverable || typeof obj.deliverable !== "string") errors.push("deliverable missing for artefact/act");
@@ -256,10 +289,11 @@ function validateTriage(obj, skills) {
 function triagePrompt(question, skills) {
   return [
     "You are the triage step of a factory runner. Reply with JSON only, no prose.",
+    "Do not edit, create or run anything. This step is read-only, even if the question asks for a change.",
     "Contract fields: goal (string), kind (answer|artefact|act), type (job type or a new label),",
     "chain (array of skill names from the list), route (table|composed), tier (T1|T2|T3),",
     "level (L0|L1|L2), exitTest (command, required unless kind=answer), deliverable (required unless kind=answer),",
-    "answer and evidence[] (required when kind=answer), needsOwner (true when a human decision owner must approve).",
+    "answer and evidence[] (required when kind=answer; each evidence entry a path:line or URL citation), needsOwner (true when a human decision owner must approve).",
     "Available skills: " + skills.join(", "),
     "", "--- triaging-requests skill ---", skillText("triaging-requests").slice(0, 8000),
     "", "--- route table ---", routeTableText().slice(0, 8000),
@@ -346,7 +380,7 @@ function runJob(opts) {
     const prompt = triagePrompt(opts.question, skills) +
       (attempt === 2 ? `\n\nYour previous reply was invalid: ${lastErrors.join("; ")}. Return corrected JSON only.` : "");
     let reply;
-    try { reply = adapter.run(prompt, { model: triageModel, level, worktree: target, runDir, slice: 0 }); }
+    try { reply = adapter.run(prompt, { model: triageModel, level: "L0", worktree: target, runDir, slice: 0 }); }
     catch (e) { lastErrors = [String(e.message || e)]; attempts.push({ attempt, errors: lastErrors, raw: "" }); continue; }
     if (reply.pending) {
       writeFileSync(join(runDir, "INTAKE.md"), `# Intake (manual start)\n\nPrompt written to prompt-0.md. Write reply-0.txt with the triage JSON, then re-run.\n`);
@@ -367,7 +401,7 @@ function runJob(opts) {
     return { outcome: "blocked", runDir, reason: "invalid triage reply", attempts };
   }
 
-  const effLevel = triage.level || level;
+  const effLevel = opts.level || triage.level || "L1";
   const briefPath = join(runDir, "BRIEF.md");
   writeFileSync(briefPath, briefText({ ...triage, level: effLevel }, opts.question, budget));
   trace.line({ phase: "intake", event: "assume", summary: `route ${triage.route}, tier ${triage.tier}, type ${triage.type}${triage._warnings.length ? "; " + triage._warnings.join("; ") : ""}`, outcome: "info", extra: { tier: triage.tier, route: triage.route } });
@@ -440,7 +474,9 @@ function runJob(opts) {
     const reviewed = adapter.run(reviewPrompt, { model: reviewModel, level: "L0", worktree, runDir, slice: 1 });
     const rv = parseJsonReply(reviewed.text);
     lastVerdict = rv?.verdict === "ship" || rv?.verdict === "ship with notes" ? rv.verdict : "block";
+    sliceTrace.model = reviewModel;
     sliceTrace.line({ phase: "review", slice: 1, event: "gate", summary: `review verdict ${lastVerdict} (attempt ${attempt})`, outcome: lastVerdict === "block" ? "fail" : "pass", usage: reviewed.usage || undefined });
+    sliceTrace.model = model;
     if (lastVerdict !== "block") { outcome = effLevel === "L0" ? "blocked" : "done"; break; }
   }
 
@@ -637,6 +673,17 @@ function runFixtures() {
     r = runJob({ target: dir, question: "explain trace", adapter: makeStubAdapter([{ reply: TRIAGE_ANSWER }]), harness: "stub", liveModels: null, slug: "e" });
     const cr = spawnSync(process.execPath, [join(FACTORY_ROOT, "scripts", "check-run.mjs"), r.runDir], { encoding: "utf8" });
     check("S2e answer run passes checker", r.outcome === "done" && cr.status === 0, `${r.outcome} checker:${cr.status} ${cr.stdout} ${cr.stderr}`);
+
+    // S2f: empty chain is repaired by kind (live OpenCode triage returned [])
+    dir = join(root, "f"); mkdirSync(dir, { recursive: true });
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: { ...TRIAGE_ARTEFACT, chain: [] } }]), harness: "stub", liveModels: null, triageOnly: true, slug: "f" });
+    check("S2f empty chain defaults by kind", r.outcome === "brief" && r.triage.chain[0] === "implementing-changes", r.outcome);
+
+    // S2g: answer evidence in prose (no path:line) blocks
+    dir = join(root, "g2"); mkdirSync(dir, { recursive: true });
+    const proseEvidence = { ...TRIAGE_ANSWER, evidence: ["read the marker file, line one matched"] };
+    r = runJob({ target: dir, question: "explain trace", adapter: makeStubAdapter([{ reply: proseEvidence }, { reply: proseEvidence }]), harness: "stub", liveModels: null, slug: "g2" });
+    check("S2g prose evidence blocks", r.outcome === "blocked", r.outcome);
 
     // S3: adapter command construction contains the resolved model
     for (const [name, model] of [["opencode", "opencode-go/glm-5.3-flash#low"], ["claude", "haiku"], ["copilot", "gpt-6-luna"]]) {

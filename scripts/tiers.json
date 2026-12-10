@@ -1,7 +1,7 @@
 {
   "note": "T1/T2/T3 -> model IDs per harness, first available wins. Verified against live model lists 2026-12-10: OpenCode Go (31 models) and GitHub Copilot supported-models docs. Aliases for Claude Code are resolved by its doctor probe. Codex IDs are unverified on this machine (binary absent 2026-12-10); doctor must confirm before a live Codex run.",
   "opencode": {
-    "T1": ["opencode-go/glm-5.3-flash#low", "opencode-go/gpt-6-luna#low", "opencode-go/deepseek-v4.1-flash#low"],
+    "T1": ["opencode-go/glm-5.3-flash#high", "opencode-go/gpt-6-luna#low", "opencode-go/deepseek-v4.1-flash#low"],
     "T2": ["opencode-go/qwen3.7-plus#high", "opencode-go/deepseek-v4-pro#high", "opencode-go/glm-5.4#high"],
     "T3": ["opencode-go/kimi-k3.1-pro#high", "opencode-go/gemini-4-argon#high", "opencode-go/kimi-k3#max"]
   },
