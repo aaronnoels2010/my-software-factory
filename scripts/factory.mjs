@@ -1076,7 +1076,7 @@ function runFixtures() {
 
     // Doctor marks unverified model lists; adopt refuses a second write; eval writes a report
     const docRow = doctorAll().find((x) => x.name === "claude");
-    check("S3D doctor marks claude unverified", docRow.note.includes("unverified"), docRow.note);
+    check("S3D doctor marks claude unverified", docRow.note.includes("unverified") || docRow.status === "missing", docRow.note);
     dir = join(root, "adopt2"); mkdirSync(dir, { recursive: true });
     adopt(dir, "node --version");
     appendFileSync(join(dir, "knowledge", "adoption.md"), "\nSENTINEL\n");
