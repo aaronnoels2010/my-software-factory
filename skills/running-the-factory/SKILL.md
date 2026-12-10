@@ -27,14 +27,14 @@ Track this checklist:
    (triage decides), budget default. For a plan-only request, add
    `--triage-only` and stop after the brief.
 3. Run doctor in the target repo:
-   `node <factory> doctor`. A `missing` harness means stop and report which
+   `node <factory>/scripts/factory.mjs doctor`. A `missing` harness means stop and report which
    CLI to install. Do not fall back to hand-running the loop.
 4. Run the job in the target repo:
-   `node <factory> run "<request>" --harness <harness> --level L1`.
+   `node <factory>/scripts/factory.mjs run "<request>" --harness <harness> --level L1`.
    Long jobs take minutes. Let the command finish.
 5. Read `runs/<id>/REPORT.md`. Re-run the checker yourself:
    `node <factory-root>/scripts/check-run.mjs runs/<id>`.
-   On a failure, run `node <factory> explain runs/<id>` and quote the first
+   On a failure, run `node <factory>/scripts/factory.mjs explain runs/<id>` and quote the first
    failure line and its failure class.
 6. Report the output block below. Never claim `done` past what REPORT.md and
    the checker say. A `blocked` or `candidate` outcome is a result.
