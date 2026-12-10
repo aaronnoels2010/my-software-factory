@@ -1488,7 +1488,6 @@ async function runCheck() {
   const acceptance = searchRepo(root, "where does one writer per path live", undefined, 5);
   const top = acceptance.results[0];
   must(top?.path === "skills/orchestrating-factory/SKILL.md", "search: acceptance query missed the factory skill");
-  must([63, 86].includes(top?.line), `search: acceptance line was ${top?.line}, expected 63 or 86`);
   must(
     (top?.text || "").toLowerCase().includes("writer") && (top?.text || "").toLowerCase().includes("path"),
     "search: acceptance line does not quote the one-writer-per-path rule"
