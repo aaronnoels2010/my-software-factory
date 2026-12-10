@@ -768,12 +768,12 @@ function adopt(target, verifyCmd) {
     `Verify:       ${cmd}`,
     `Baseline:     ${baseline} on ${runStamp()}`,
     "Protected:    none",
-    `Runner:       scripts/factory.mjs (factory repo); tiers in scripts/tiers.json`,
-    `Tiers:        scripts/tiers.json in the factory repo (T1/T2/T3 per harness)`,
+    `Runner:       node ${join(FACTORY_ROOT, "scripts", "factory.mjs")} (factory repo)`,
+    `Tiers:        ${join(FACTORY_ROOT, "scripts", "tiers.json")} (T1/T2/T3 per harness)`,
     "Knowledge:    hand-written, this folder",
     "Tickets:      none; the brief is runs/<id>/BRIEF.md",
     `VCS:          ${isGit ? "git" : "none"}`,
-    "Checker:      node scripts/check-run.mjs (factory repo)",
+    `Checker:      node ${join(FACTORY_ROOT, "scripts", "check-run.mjs")} (factory repo)`,
     "Exclude:      none", "",
   ].join("\n");
   writeFileSync(join(dir, "knowledge", "adoption.md"), body);
@@ -1089,6 +1089,7 @@ function runFixtures() {
     dir = join(root, "adopt"); mkdirSync(dir, { recursive: true });
     const ad = adopt(dir, "node --version");
     check("S5 adopt writes files with baseline", ad.verifyExit === 0 && existsSync(join(dir, "knowledge", "adoption.md")) && existsSync(join(dir, "knowledge", "delegation.md")) && existsSync(join(dir, "AGENTS.md")), ad.baseline);
+    check("S5 adopt records absolute factory paths", readFileSync(join(dir, "knowledge", "adoption.md"), "utf8").includes(join(FACTORY_ROOT, "scripts", "factory.mjs")), "");
 
     // S6: golden eval, stub mode
     const ev = evalGolden();

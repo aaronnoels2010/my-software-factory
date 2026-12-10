@@ -8,7 +8,10 @@
       "Glob",
       "Bash(node scripts/check-*.mjs*)",
       "Bash(node scripts/factory.mjs doctor*)",
-      "Bash(node scripts/factory.mjs --check*)"
+      "Bash(node scripts/factory.mjs --check*)",
+      "Bash(node */scripts/factory.mjs doctor*)",
+      "Bash(node */scripts/factory.mjs --check*)",
+      "Bash(node */scripts/check-run.mjs*)"
     ],
     "deny": [
       "Bash(git push*)",

@@ -41,6 +41,11 @@ Invariants and their guards:
   Guard: S4m fixtures run the checker on both paths.
 - The reviewer model differs from the build model, and the gate evidence
   records the real harness:model identities. Guard: S4n fixture.
+- Factory root resolution carries no fixed clone path: `FACTORY_ROOT`
+  env, then the skill folder real path, then a clone search. Scripts
+  locate their own data from `import.meta.url`; `adopt` records the
+  absolute factory script paths for the machine in the target
+  `knowledge/adoption.md`. Guard: S5 fixture.
 
 Gotchas:
 
@@ -52,4 +57,4 @@ Gotchas:
 
 Design: `runs/20261210-runner-mvp/DESIGN.md`.
 
-Basis: scripts/factory.mjs@34dc5074db74, scripts/check-run.mjs@8bd9fd0dc7de
+Basis: scripts/factory.mjs@11a22e60f364, scripts/check-run.mjs@8bd9fd0dc7de

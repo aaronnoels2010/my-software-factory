@@ -18,5 +18,6 @@ Depended on by: nothing
 
 - `ln -sfn` replaces an existing symlink silently. If a skill was renamed, the old link stays until `--unlink` runs or the new link overwrites the name.
 - Codex does not read skill folders at all; it reads `AGENTS.md`. Linking does nothing for Codex.
+- On Windows (MSYS/MINGW/CYGWIN) `ln -s` can copy folders. The script prints the fallback: `copilot skill add`, or `mklink /J` junctions per skill.
 
-Basis: scripts/link-skills.sh@273e317e7dc4
+Basis: scripts/link-skills.sh@f9556a2624e3

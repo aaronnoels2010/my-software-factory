@@ -6,6 +6,13 @@
 #   scripts/link-skills.sh --unlink   remove links that point into this repo
 set -euo pipefail
 
+case "$(uname -s 2>/dev/null || true)" in
+  MSYS*|MINGW*|CYGWIN*)
+    printf 'note: Windows shell detected. ln -s may copy folders instead of linking.\n' >&2
+    printf 'note: fallback: copilot skill add <clone>/skills, or mklink /J junctions per skill.\n' >&2
+    ;;
+esac
+
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 src="$repo/skills"
 targets=("$HOME/.claude/skills" "$HOME/.agents/skills")

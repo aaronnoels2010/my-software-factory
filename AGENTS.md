@@ -136,12 +136,22 @@ For a team that wants the skills in one repository only, copy them into
 
 ### Install on another machine
 
+Clone to any path. The path itself carries no meaning: skills resolve the
+factory root from the skill folder real path, the `FACTORY_ROOT`
+environment variable, or a clone search (see
+[running-the-factory](skills/running-the-factory/SKILL.md)). Example on
+macOS or Linux, with `<clone>` = `~/DEV/an-software-factory`:
+
 ```bash
-git clone https://github.com/aaronnoels2010/my-software-factory.git ~/DEV/an-software-factory
-cd ~/DEV/an-software-factory
+git clone https://github.com/aaronnoels2010/my-software-factory.git <clone>
+cd <clone>
 scripts/link-skills.sh
 copilot skill list | grep -E "triaging-requests|landing-changes"
 ```
+
+On Windows the same clone goes to a folder such as
+`%USERPROFILE%\DEV\an-software-factory`. Set `FACTORY_ROOT` to that folder
+when a session cannot resolve the root from the skill folder.
 
 The clone holds every skill. The link script fills `~/.claude/skills` and
 `~/.agents/skills`, and Copilot reads both. Update with `git pull`: a symlink
@@ -150,11 +160,14 @@ follows the change, so nothing is relinked unless a skill is new.
 Copilot can also register the folder itself, with no symlink:
 
 ```bash
-copilot skill add ~/DEV/an-software-factory/skills
+copilot skill add <clone>/skills
 ```
 
 On Windows, use Git Bash or WSL for the link script, or skip it and use
-`copilot skill add`, which needs no shell and no symlink. Node is needed for
+`copilot skill add`, which needs no shell and no symlink. A Windows
+junction also works where a symlink needs admin rights:
+`mklink /J %USERPROFILE%\.claude\skills\<name> <clone>\skills\<name>`.
+Node is needed for
 `scripts/check-skills.mjs`, `scripts/check-run.mjs` and the knowledge server.
 
 Do not edit a skill inside a harness folder. Edit it here; the symlink carries
