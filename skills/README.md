@@ -10,7 +10,7 @@ https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices
 
 ```text
 knowledge/     workspace memory, see the section below
-scripts/       link-skills.sh, check-skills.mjs, trace.mjs
+scripts/       link-skills.sh, check-skills.mjs, trace.mjs, factory.mjs, check-run.mjs
 skills/        one folder per skill
 ```
 

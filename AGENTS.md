@@ -65,6 +65,7 @@ Read a skill file before you do that job. Do not guess its steps.
 | [auditing-code](skills/auditing-code/SKILL.md) | The whole repo needs a risk pass, or a release is near. |
 | [authoring-skills](skills/authoring-skills/SKILL.md) | The same problem keeps returning, or a run proved a capability no skill covers. |
 | [orchestrating-factory](skills/orchestrating-factory/SKILL.md) | Several slices must run through the loop without you. |
+| [running-the-factory](skills/running-the-factory/SKILL.md) | A job must run unattended through the runner CLI (`scripts/factory.mjs`). |
 | [tracing-runs](skills/tracing-runs/SKILL.md) | A run must leave a history that a reviewer in any harness can read, or a run failed and you must find where. |
 
 Add a row here when you add a skill. The index and the folder list must agree.
