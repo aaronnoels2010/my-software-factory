@@ -30,7 +30,7 @@ Track this checklist:
 (see [running-the-factory](../running-the-factory/SKILL.md) for resolving
 `<factory>`), delegate execution to that skill and do not hand-run the steps
 below. Your job becomes the review duties: read `REPORT.md`, re-run
-`scripts/check-run.mjs`, and report the checked outcome. The steps below are
+`factory check-run runs/<id>`, and report the checked outcome. The steps below are
 the manual fallback for a repo or harness with no runner.
 
 1. Create `runs/<YYYYMMDD>-<slug>/` at the repo root. Keep it local while the run is open. Commit `BRIEF.md`, `RUN.md`, `REPORT.md` and `trace/*.jsonl` with the change they prove, so a reviewer can audit the evidence. Never commit scratch output or `evidence/`.
@@ -80,11 +80,13 @@ After a change that alters behavior, record one docs-impact line: the documents 
 
 The run record carries five gate rows: `plan`, `protection`, `evidence`, `second-opinion`, `report`. The run is done only when all five pass. `curate` has no row of its own; the `report` row carries it, and that row's evidence names the journal lines added. For a prose deliverable, `evidence` is [verifying-claims](../verifying-claims/SKILL.md) and `second-opinion` is its verdict.
 
-Before the report, run `node scripts/trace.mjs verify runs/<id>`, then the checker where adoption installed one:
+Before the report, run `factory trace verify runs/<id>`, then the checker where adoption installed one:
 
 ```bash
-node scripts/check-run.mjs runs/<id>
+factory check-run runs/<id>
 ```
+
+`factory` is the launcher in `<factory>/bin`; see [running-the-factory](../running-the-factory/SKILL.md) for resolving `<factory>`. Without it on `PATH`, use `node <factory>/scripts/<name>.mjs`.
 
 It checks presence, not truth. A red result blocks the report.
 

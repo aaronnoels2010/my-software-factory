@@ -20,15 +20,16 @@ Track this checklist:
 
 1. Resolve the factory root in this order:
    - the `FACTORY_ROOT` environment variable, when set;
+   - `~/.factory` (`%USERPROFILE%\.factory` on Windows), when `scripts/factory.mjs` is there;
    - the real path of this skill folder: `<factory>/skills/running-the-factory`,
      so the root is two folders up (follow the harness symlink or junction);
    - a clone search: `~/DEV/an-software-factory`, `~/src/an-software-factory`,
      `~/code/an-software-factory`, `%USERPROFILE%/DEV/an-software-factory`,
      `%USERPROFILE%/src/an-software-factory`;
    - ask the user for the clone path.
-   Use `<factory>/scripts/factory.mjs` as the runner. Each script locates
-   its own data from its real path, so any of these forms works. Say which
-   path you used.
+   Use `<factory>/scripts/factory.mjs` as the runner, or `factory` when
+   `<factory>/bin` is on `PATH`. Each script locates its own data from its real
+   path, so any of these forms works. Say which path you used.
 2. Pick defaults unless the user named others: harness = the harness of this
    session (`opencode`, `claude` or `copilot`), level `L1`, tier auto
    (triage decides), budget default. For a plan-only request, add

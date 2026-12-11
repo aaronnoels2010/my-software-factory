@@ -115,6 +115,38 @@ scripts/link-skills.sh          # create links in ~/.claude/skills and ~/.agents
 scripts/link-skills.sh --unlink # remove links that point into this repo
 ```
 
+A harness folder may hold a link or a copy. Check either one before and after
+a sync:
+
+```bash
+node scripts/check-links.mjs                    # default targets
+node scripts/check-links.mjs "$HOME/.copilot/skills"
+node scripts/check-links.mjs --strict DIR ...    # also fail on a missing skill
+```
+
+The check compares file content, so a stale copy cannot hide. It exits 1 on a
+difference or a broken link.
+
+### Where the scripts live
+
+`scripts/install.mjs` writes one canonical copy to `~/.factory` and a launcher
+to `~/.factory/bin`. Add that folder to `PATH` to run `factory` as a command:
+
+```bash
+export PATH="$HOME/.factory/bin:$PATH"   # macOS and Linux
+```
+
+```bat
+set PATH=%USERPROFILE%\.factory\bin;%PATH%
+```
+
+Then `factory doctor`, `factory trace verify runs/<id>` and
+`factory repo-map-scan scan` work from any folder. The dispatcher runs
+`scripts/<name>.mjs` when that file exists, and `factory.mjs` otherwise.
+
+A skill resolves `<factory>` in this order: `FACTORY_ROOT`, `~/.factory`, two
+folders above the skill's real path, then the clone search.
+
 | Harness | Reads | Extra work |
 | --- | --- | --- |
 | Claude Code | `~/.claude/skills` | none |
@@ -137,8 +169,8 @@ For a team that wants the skills in one repository only, copy them into
 ### Install on another machine
 
 Clone to any path. The path itself carries no meaning: skills resolve the
-factory root from the skill folder real path, the `FACTORY_ROOT`
-environment variable, or a clone search (see
+factory root from `FACTORY_ROOT`, `~/.factory`, the skill folder real path, or a
+clone search (see
 [running-the-factory](skills/running-the-factory/SKILL.md)). Example on
 macOS or Linux, with `<clone>` = `~/DEV/an-software-factory`:
 
@@ -185,6 +217,21 @@ The installer places one canonical copy under `~/.factory/` (or
 harness, registers the knowledge MCP server where the client CLI allows
 it, and writes an install manifest for `--uninstall`. It needs no shell
 and no git. The clone recipe above stays the contributor path.
+
+Add the launcher folder to `PATH` on every computer, so `factory` works from
+any folder:
+
+```bash
+export PATH="$HOME/.factory/bin:$PATH"   # macOS and Linux; add it to your shell profile
+```
+
+```bat
+set PATH=%USERPROFILE%\.factory\bin;%PATH%
+```
+
+Then `factory doctor` checks the install. The dispatcher runs
+`scripts/<name>.mjs` when that file exists, and `factory.mjs` otherwise, so
+`factory trace verify runs/<id>` and `factory repo-map-scan scan` both work.
 
 ## Knowledge server
 

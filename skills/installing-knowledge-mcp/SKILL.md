@@ -24,8 +24,10 @@ Track this checklist:
 
 ```bash
 node --version                                  # 24 or later
-node scripts/knowledge-mcp.mjs --check          # in the factory repo
+factory knowledge-mcp --check                   # or: node <factory>/scripts/knowledge-mcp.mjs --check
 ```
+
+Resolve `<factory>` first: `FACTORY_ROOT`, then `~/.factory` (`%USERPROFILE%\.factory` on Windows), then the clone. The `factory` launcher lives in `<factory>/bin`.
 
 The check exits non-zero on a protocol, search, hash or alias failure. Read the
 first `FAIL` line. Install Node 24 only when `node --version` is below 24.
@@ -40,14 +42,13 @@ Every registration needs the same three fields:
 | Field | Value |
 | --- | --- |
 | command | `node` |
-| argument | the absolute path to `scripts/knowledge-mcp.mjs` |
+| argument | the absolute path to `<factory>/scripts/knowledge-mcp.mjs` |
 | working directory | the project root |
 
 Rules:
 
 - Keep one script copy per machine. Register it once per client and account.
-- Use the absolute script path from the clone. Run the command below from the
-  factory root, so `pwd -P` gives that path.
+- Use the absolute script path from `<factory>`, not a relative path.
 - Set the working directory to the project root. The server uses its current
   directory as the repo root. OpenCode uses the workspace by default; another
   client may use its home folder or its install folder.
@@ -76,11 +77,11 @@ Worked example, OpenCode V2 global config at
 }
 ```
 
-The CLI writes the entry. Run this from the factory root:
+The CLI writes the entry. Run this with `<factory>` resolved:
 
 ```bash
 opencode mcp add factory-knowledge --global -- \
-  node "$(pwd -P)/scripts/knowledge-mcp.mjs"
+  node "$FACTORY/scripts/knowledge-mcp.mjs"
 ```
 
 Then add `"cwd": "."` and `"protocol": "legacy"` by hand. For another client,
@@ -88,7 +89,7 @@ use its own add command or config file with the same three fields.
 
 ## 3. Verify
 
-1. In the factory repo, run `node scripts/knowledge-mcp.mjs --check`.
+1. Run `factory knowledge-mcp --check`, or `node <factory>/scripts/knowledge-mcp.mjs --check`.
 2. Start a fresh session in the project.
 3. Call `map` with `scope: "modules"`. Compare `workspace` with the project
    folder name. A different name means the working directory is wrong.

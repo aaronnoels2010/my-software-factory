@@ -21,10 +21,12 @@ Track this checklist:
 
 Each writer owns one file under `runs/<id>/trace/`. The orchestrator owns `run.jsonl`. A slice agent owns `s<N>.jsonl`. Two agents never share a file.
 
+Resolve `<factory>` before the first command: `FACTORY_ROOT`, then `~/.factory` (`%USERPROFILE%\.factory` on Windows), then two folders above this skill's real path, then a clone of the library. When `<factory>/bin` is on `PATH`, `factory trace` below means `node <factory>/scripts/trace.mjs`.
+
 1. Start your file. Repeat nothing later: `event` and `run` copy the actor, the model and the harness from this line. Pass the id of the native session and the path of its transcript when you know them.
 
    ```bash
-   node scripts/trace.mjs start runs/<id> --file run --actor orchestrator \
+   factory trace start runs/<id> --file run --actor orchestrator \
      --model <model id> --harness <harness name> [--session <id>] [--transcript <path>]
    ```
 
@@ -33,13 +35,13 @@ Each writer owns one file under `runs/<id>/trace/`. The orchestrator owns `run.j
 2. Run each command that proves something through the wrapper. It saves the output, hashes it, and returns the exit code of your command unchanged.
 
    ```bash
-   node scripts/trace.mjs run runs/<id> --file s2 --phase verify --slice 2 -- node scripts/check-skills.mjs
+   factory trace run runs/<id> --file s2 --phase verify --slice 2 -- node scripts/check-skills.mjs
    ```
 
 3. Write one line for each other event: `assume`, `gate`, `retry`, `block`, `handoff` and `end`. The tool refuses `command` here: a command line comes only from the wrapper in step 2.
 
    ```bash
-   node scripts/trace.mjs event runs/<id> --file run --phase plan --event assume \
+   factory trace event runs/<id> --file run --phase plan --event assume \
      --summary "file placement follows the repo layout"
    ```
 
@@ -54,7 +56,7 @@ Each writer owns one file under `runs/<id>/trace/`. The orchestrator owns `run.j
    | `spec` | The brief or the exit test is unclear or wrong | Quote the unclear words |
    | `unclassified` | The cause is not known yet | Come back and append the cause |
 
-5. Append an `end` line with the outcome of the run or the slice. Then, before the report, run `node scripts/trace.mjs verify runs/<id>`. A problem blocks the report. `verify` checks the format only: it does not check that an `end` line exists, or that your commands ran.
+5. Append an `end` line with the outcome of the run or the slice. Then, before the report, run `factory trace verify runs/<id>`. A problem blocks the report. `verify` checks the format only: it does not check that an `end` line exists, or that your commands ran.
 
 ## Rules
 
@@ -89,7 +91,7 @@ A job type has stations that are not phases. Write the phase in this table:
 
 ## Read a trace
 
-1. Run `node scripts/trace.mjs verify runs/<id>`. Fix a format problem first, because a broken line hides the cause.
+1. Run `factory trace verify runs/<id>`. Fix a format problem first, because a broken line hides the cause.
 2. Find the first failure: `grep -nE '"outcome": ?"(fail|blocked)"' runs/<id>/trace/*.jsonl`.
 3. Open the file named in `evidence.out` for that line. It is local, so a fresh clone does not hold it.
 4. Read the lines before the failure in the same file. The cause is usually one `assume` or one skipped check earlier.

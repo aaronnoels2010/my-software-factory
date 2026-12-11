@@ -25,9 +25,9 @@ Track this checklist:
 1. Read the manifests: `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, `composer.json`, `Gemfile`. Name the folders that hold code.
 2. Choose facets. Default to `endpoints`, `services`, `schemas` and `data`. A `flows` page is hand-written, not a facet. Add a facet only when the repo has a shape the four miss.
 3. Copy `.repo-map.jsonc.example` to `.repo-map.jsonc`. Set `code`, `ignore` and one facet per page. A pattern is RegExp source, applied to one line, with one capture group for the row label. A facet may set `summaryFrom` to quote a declared field, such as a skill `description`.
-4. Run the scanner from the target repo root. The scanner is one file, so an absolute path needs no install. Set `FACTORY` to the folder that holds this skill library:
+4. Run the scanner from the target repo root. The scanner is one file, so an absolute path needs no install. Resolve the library folder: `FACTORY_ROOT`, then `~/.factory` (`%USERPROFILE%\.factory` on Windows), then your clone. When `~/.factory/bin` is on `PATH`, `factory repo-map-scan scan` does the same.
    ```bash
-   FACTORY=${FACTORY:-$HOME/DEV/an-software-factory}
+   FACTORY=${FACTORY_ROOT:-$HOME/.factory}
    node "$FACTORY/scripts/repo-map-scan.mjs" scan
    ```
    A facet with zero rows is a wrong pattern. Fix the pattern and run again. Never edit the page to hide an empty facet.

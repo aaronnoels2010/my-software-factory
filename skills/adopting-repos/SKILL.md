@@ -28,7 +28,7 @@ Track this checklist:
 5. Look for a knowledge base. Note whether agents write the pages or a generator builds them from data files. A generated tree is read-only; write its input and rebuild.
 6. Find how work is queued: `.scratch/<feature>/issues/`, GitHub issues, or a request brief. Use the repo's format.
 7. Write `knowledge/adoption.md` with one labeled line per field: stack, verify command, baseline red checks, protected set, runner, knowledge source, ticket format, VCS, checker. Add one pointer line to the repo's agent file when it exists. If the repo has a config file for its own factory, fill that instead and keep the pointer.
-8. Install the checker. Copy `scripts/check-run.mjs` from the factory library into the target repo's `scripts/` when node exists and the file is absent. Record `Checker: node scripts/check-run.mjs`. When node is absent, record `Checker: none`; the run then falls back to required fields.
+8. Install the checker. Resolve `<factory>` (`FACTORY_ROOT`, then `~/.factory`, then the clone). Copy `<factory>/scripts/check-run.mjs` into the target repo's `scripts/` when node exists and the file is absent. Record `Checker: node scripts/check-run.mjs`. When node is absent, record `Checker: none`; the run then falls back to required fields.
 9. Keep the run folder out of history. In a git repo, add `runs/` to `.git/info/exclude`, never to a tracked `.gitignore`. Record `Exclude: .git/info/exclude`, or `Exclude: none`.
 
 Then start the first slice. Adoption is done when a later session reads `knowledge/adoption.md` and skips all nine steps.

@@ -27,5 +27,5 @@ None yet. A flow page is written on the second ask of the same question. See `qu
 ## Not here
 
 No build system and no tests. Nothing in this repo runs in production; the
-skills are instructions, and the four scripts and one shell script are the only
-executable code.
+skills are instructions, and the Node scripts and the one shell script are the
+only executable code.
