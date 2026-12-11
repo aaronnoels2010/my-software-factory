@@ -130,6 +130,22 @@ const spawnCapture = (cmd, args, opts = {}) => {
   const r = spawnSync(cmd, args, { encoding: "utf8", timeout: opts.timeoutMs || 300000, maxBuffer: 10 * 1024 * 1024, cwd: opts.cwd, input: opts.input, env: opts.env });
   return { status: r.status ?? (r.error ? 126 : -1), stdout: r.stdout || "", stderr: (r.stderr || "") + (r.error ? String(r.error.message || r.error) : ""), ms: Date.now() - t0 };
 };
+function posixShell() {
+  if (process.platform !== "win32") return { cmd: "sh", args: [] };
+  const gitPath = spawnSync("git", ["--exec-path"], { encoding: "utf8", timeout: 20000 });
+  const execPath = (gitPath.stdout || "").trim();
+  const candidates = [
+    execPath ? resolve(execPath, "..", "..", "..", "bin", "sh.exe") : null,
+    process.env.ProgramFiles ? join(process.env.ProgramFiles, "Git", "bin", "sh.exe") : null,
+  ].filter(Boolean);
+  const shell = candidates.find((p) => existsSync(p));
+  return shell ? { cmd: shell, args: [] } : { cmd: null, args: [] };
+}
+function runShellCommand(command, opts = {}) {
+  const shell = posixShell();
+  if (!shell.cmd) return { status: 126, stdout: "", stderr: "factory: Git for Windows sh.exe is unavailable; install Git for Windows", ms: 0 };
+  return spawnCapture(shell.cmd, [...shell.args, "-c", command], opts);
+}
 
 // -------------------------------------------------------------- adapters ---
 function levelArgs(name, level, worktree) {
@@ -158,12 +174,24 @@ function liveModels(name) {
   if (r.status !== 0) return null;
   return new Set((r.stdout || "").split("\n").map((s) => s.trim()).filter((s) => /^\S+\/\S+$/.test(s)));
 }
+function verifiedModels(name) {
+  const record = TIERS.verified?.[name];
+  if (!record || !Array.isArray(record.models) || !record.checked || !record.method) return null;
+  const models = new Set(record.models);
+  const configured = Object.entries(TIERS[name] || {})
+    .filter(([tier]) => /^T[123]$/.test(tier))
+    .flatMap(([, values]) => Array.isArray(values) ? values : []);
+  return configured.every((model) => models.has(model.split("#")[0])) ? models : null;
+}
+function knownModels(name) {
+  return liveModels(name) || verifiedModels(name);
+}
 function makeRealAdapter(name, bin, neededFlags, probeArgs) {
   return {
     name,
     doctor() {
       const p = probeBinary(bin, neededFlags, probeArgs);
-      const models = p.present ? liveModels(name) : null;
+      const models = p.present ? knownModels(name) : null;
       return { present: p.present, flagsOk: p.flags, status: p.present && p.flags ? "ready" : p.present ? "degraded" : "missing", modelsLikely: models ? models.size : null, note: p.versionLine };
     },
     buildCommand(prompt, opts) {
@@ -172,7 +200,12 @@ function makeRealAdapter(name, bin, neededFlags, probeArgs) {
       switch (name) {
         case "opencode": args = ["run", "--model", opts.model, "--format", "json", ...lvl, prompt]; break;
         case "claude": args = ["-p", prompt, "--model", opts.model, "--output-format", "json", ...lvl]; break;
-        case "copilot": args = ["--model", opts.model, ...lvl, "-p", prompt]; break;
+        case "copilot": args = [
+          "--model", opts.model,
+          ...(opts.reasoningEffort ? ["--reasoning-effort", opts.reasoningEffort] : []),
+          ...(opts.context ? ["--context", opts.context] : []),
+          ...lvl, "-p", prompt,
+        ]; break;
         case "codex": args = ["exec", "--model", opts.model, ...lvl, prompt]; break;
         default: args = [prompt];
       }
@@ -243,7 +276,7 @@ function makeStubAdapter(replies) {
     models: () => null,
     buildCommand: () => ({ cmd: "stub", args: [], display: "stub" }),
     run(prompt, opts) {
-      this.calls.push({ prompt: prompt.slice(0, 200), promptTail: prompt.slice(-3000), model: opts.model });
+      this.calls.push({ prompt: prompt.slice(0, 200), promptTail: prompt.slice(-3000), model: opts.model, tier: opts.tier, reasoningEffort: opts.reasoningEffort, context: opts.context });
       const r = queue.shift();
       if (!r) throw new Error("stub replies exhausted");
       if (r.writeFiles && opts.worktree) {
@@ -288,6 +321,10 @@ function resolveTier(harness, tier, live) {
   const list = TIERS[harness]?.[tier] || TIERS[harness]?.T2 || [];
   if (!live) return [...list];
   return list.filter((m) => live.has(m.split("#")[0]));
+}
+function tierRunOptions(harness, tier) {
+  const settings = TIERS.settings?.[harness]?.[tier];
+  return settings && typeof settings === "object" ? { ...settings, tier } : { tier };
 }
 const NEXT_TIER = { T1: "T2", T2: "T3", T3: "T3" };
 
@@ -343,7 +380,7 @@ function enrichPrompt(question) {
 }
 function enrichRequest(adapter, model, question, target, runDir) {
   let reply;
-  try { reply = adapter.run(enrichPrompt(question), { model, level: "L0", worktree: target, runDir, slice: 0 }); }
+  try { reply = adapter.run(enrichPrompt(question), { model, level: "L0", worktree: target, runDir, slice: 0, ...tierRunOptions(adapter.name, "T1") }); }
   catch (e) { return { enrichment: null, warnings: ["enrichment call failed: " + String(e.message || e)] }; }
   if (reply.pending) return { enrichment: null, warnings: ["enrichment pending (manual start); triage proceeds on the original"] };
   const obj = parseJsonReply(reply.text);
@@ -502,8 +539,9 @@ function runJob(opts) {
   const skills = discoverSkills();
   const level = opts.level || "L1";
   const budget = opts.budget || "60 tool calls; 2 retries per gate";
-  const live = opts.liveModels !== undefined ? opts.liveModels : (harnessName === "opencode" ? liveModels("opencode") : null);
+  const live = opts.liveModels !== undefined ? opts.liveModels : knownModels(harnessName);
   const triageModel = opts.model || resolveTier(harnessName === "stub" ? "opencode" : harnessName, "T1", live)[0] || "stub";
+  if (opts.tier && !/^T[123]$/.test(opts.tier)) throw new Error(`invalid tier "${opts.tier}"; expected T1, T2 or T3`);
   const slug = opts.slug || slugify(opts.question);
   const budgetCaps = parseBudget(budget);
   let callCount = 0, costSum = 0, budgetReason = null;
@@ -555,7 +593,7 @@ function runJob(opts) {
     const prompt = triagePrompt(opts.question, skills, enrichment) +
       (attempt === 2 ? `\n\nYour previous reply was invalid: ${lastErrors.join("; ")}. Return corrected JSON only.` : "");
     let reply;
-    try { reply = adapter.run(prompt, { model: triageModel, level: "L0", worktree: target, runDir, slice: 0 }); }
+    try { reply = adapter.run(prompt, { model: triageModel, level: "L0", worktree: target, runDir, slice: 0, ...tierRunOptions(harnessName, "T1") }); }
     catch (e) { lastErrors = [String(e.message || e)]; attempts.push({ attempt, errors: lastErrors, raw: "" }); continue; }
     noteUsage(reply.usage);
     if (reply.pending) {
@@ -584,11 +622,15 @@ function runJob(opts) {
     trace.line({ phase: "intake", event: "end", summary: "blocked at intake after 2 invalid triage replies" + (gapIds.length ? `; gaps ${gapIds.join(", ")}` : "") + (budgetReason ? `; budget cap: ${budgetReason}` : ""), outcome: "blocked", failure_class: "spec" });
     return { outcome: "blocked", runDir, reason: budgetReason ? `budget cap: ${budgetReason}` : "invalid triage reply", attempts };
   }
+  if (opts.tier && opts.tier !== triage.tier) {
+    trace.line({ phase: "intake", event: "assume", summary: `tier override ${triage.tier} -> ${opts.tier}`, outcome: "info", extra: { requestedTier: opts.tier } });
+    triage = { ...triage, tier: opts.tier };
+  }
 
   const effLevel = opts.level || triage.level || "L1";
   const briefPath = join(runDir, "BRIEF.md");
   writeFileSync(briefPath, briefText({ ...triage, level: effLevel }, opts.question, budget));
-  trace.line({ phase: "intake", event: "assume", summary: `route ${triage.route}, tier ${triage.tier}, type ${triage.type}${triage._warnings.length ? "; " + triage._warnings.join("; ") : ""}`, outcome: "info", extra: { tier: triage.tier, route: triage.route } });
+  trace.line({ phase: "intake", event: "assume", summary: `route ${triage.route}, tier ${triage.tier}, type ${triage.type}${triage._warnings.length ? "; " + triage._warnings.join("; ") : ""}`, outcome: "info", extra: { tier: triage.tier, route: triage.route, ...tierRunOptions(harnessName === "stub" ? "opencode" : harnessName, triage.tier) } });
 
   if (triage.needsOwner && !opts.allowOwnerDecision) {
     writeGatesRun(runDir, {
@@ -634,6 +676,7 @@ function runJob(opts) {
       break;
     }
     attemptsUsed = attempt;
+    const buildTier = attempt === 3 ? NEXT_TIER[triage.tier] : triage.tier;
     const model = attempt === 3 ? (nextList[0] || tierList[0] || triageModel) : (tierList[0] || triageModel);
     buildModelUsed = model;
     const buildPrompt = [
@@ -643,7 +686,7 @@ function runJob(opts) {
       attempt > 1 ? (protNote || "\nPrevious attempt failed. Fix the cause; do not repeat a failed approach.") : "",
     ].join("\n");
     sliceTrace.model = model;
-    const built = adapter.run(buildPrompt, { model, level: effLevel, worktree, runDir, slice: 1 });
+    const built = adapter.run(buildPrompt, { model, level: effLevel, worktree, runDir, slice: 1, ...tierRunOptions(effHarness, buildTier) });
     noteUsage(built.usage);
     if (built.pending) {
       trace.line({ phase: "build", slice: 1, event: "block", summary: "manual start pending (prompt file)", outcome: "blocked", failure_class: "harness-limit" });
@@ -651,7 +694,7 @@ function runJob(opts) {
       if (wt.worktree) git(target, ["worktree", "remove", "--force", worktree]);
       return { outcome: "blocked", runDir, triage, reason: "manual-start pending" };
     }
-    sliceTrace.line({ phase: "build", slice: 1, event: "handoff", summary: `adapter call done (attempt ${attempt})`, outcome: built.exitCode === 0 ? "info" : "fail", ...(built.exitCode !== 0 ? { failure_class: "environment" } : {}), usage: built.usage || undefined });
+    sliceTrace.line({ phase: "build", slice: 1, event: "handoff", summary: `adapter call done (attempt ${attempt})`, outcome: built.exitCode === 0 ? "info" : "fail", ...(built.exitCode !== 0 ? { failure_class: "environment" } : {}), usage: built.usage || undefined, extra: tierRunOptions(effHarness, buildTier) });
     // Protection first: diff the worktree before any model-written command runs.
     const prot = protectionCheck(worktree, { allowed, target });
     lastProtection = prot;
@@ -663,7 +706,7 @@ function runJob(opts) {
     }
     protNote = "";
     // Verify: the runner runs the exit test itself, in a minimal environment.
-    const verifyResult = spawnCapture("sh", ["-c", triage.exitTest], { cwd: worktree, env: { PATH: process.env.PATH || "", HOME: process.env.HOME || "", TMPDIR: process.env.TMPDIR || tmpdir(), LANG: process.env.LANG || "C" } });
+    const verifyResult = runShellCommand(triage.exitTest, { cwd: worktree, env: { PATH: process.env.PATH || "", HOME: process.env.HOME || "", TMPDIR: process.env.TMPDIR || tmpdir(), LANG: process.env.LANG || "C" } });
     lastVerify = captureEvidence(runDir, sliceTrace, { phase: "verify", slice: 1, label: `exit test attempt ${attempt}: ${triage.exitTest}`, result: verifyResult });
     if (verifyResult.status !== 0) {
       sliceTrace.line({ phase: "verify", slice: 1, event: "retry", summary: `exit test failed (attempt ${attempt})`, outcome: "fail", failure_class: "model-error" });
@@ -676,7 +719,8 @@ function runJob(opts) {
       "Diff (stat + patch):", diffText, "", "Reply JSON only: {\"verdict\":\"ship|ship with notes|block\",\"summary\":\"one sentence\"}"].join("\n");
     const reviewModel = [...nextList, ...tierList, triageModel].find((m) => m && m !== model) || model;
     reviewModelUsed = reviewModel;
-    const reviewed = adapter.run(reviewPrompt, { model: reviewModel, level: "L0", worktree, runDir, slice: 1 });
+    const reviewTier = triage.tier === "T3" ? "T3" : NEXT_TIER[triage.tier];
+    const reviewed = adapter.run(reviewPrompt, { model: reviewModel, level: "L0", worktree, runDir, slice: 1, ...tierRunOptions(effHarness, reviewTier) });
     noteUsage(reviewed.usage);
     const rv = parseJsonReply(reviewed.text);
     lastVerdict = rv?.verdict === "ship" || rv?.verdict === "ship with notes" ? rv.verdict : "block";
@@ -739,10 +783,17 @@ function doctorAll(adapters) {
   const rows = names.map((n) => {
     const a = adapters?.[n] || ADAPTER_FACTORIES[n]?.() || (n === "stub" ? makeStubAdapter([]) : null);
     const d = a.doctor();
-    const tiers = TIERS[n] ? Object.keys(TIERS[n]).filter((k) => /^T[123]$/.test(k)).map((t) => `${t}:${resolveTier(n, t, d.modelsLikely ? liveModels(n) : null).length || "?"}`).join(" ") : "-";
+    const tiers = TIERS[n] ? Object.keys(TIERS[n]).filter((k) => /^T[123]$/.test(k)).map((t) => `${t}:${resolveTier(n, t, d.modelsLikely ? knownModels(n) : null).length || "?"}`).join(" ") : "-";
     const configs = ["opencode", "claude", "copilot"].includes(n) ? "" : "";
     const unverified = !d.modelsLikely && d.present && ["claude", "copilot", "codex"].includes(n);
-    return { name: n, status: d.status, present: d.present, flagsOk: d.flagsOk, models: d.modelsLikely, tiers, note: unverified ? `${d.note} (models unverified)`.trim() : d.note };
+    const verifiedAt = TIERS.verified?.[n]?.checked;
+    const verificationNote = d.modelsLikely && verifiedAt ? `models verified ${verifiedAt}` : "";
+    const note = unverified ? `${d.note} (models unverified)` : [d.note, verificationNote].filter(Boolean).join(" ");
+    const settings = Object.keys(TIERS.settings?.[n] || {}).map((tier) => {
+      const setting = tierRunOptions(n, tier);
+      return `${tier}:${setting.reasoningEffort || "default"}/${setting.context || "default"}`;
+    }).join(" ");
+    return { name: n, status: d.status, present: d.present, flagsOk: d.flagsOk, models: d.modelsLikely, tiers, settings, note: note.trim() };
   });
   return rows;
 }
@@ -759,7 +810,7 @@ function adopt(target, verifyCmd) {
   if (existsSync(join(dir, "Cargo.toml"))) stackBits.push("Rust (Cargo.toml)");
   const stack = stackBits.length ? stackBits.join("; ") : "unknown — fill in";
   const cmd = verifyCmd || "node --version";
-  const r = spawnCapture("sh", ["-c", cmd], { cwd: dir, timeoutMs: 180000 });
+  const r = runShellCommand(cmd, { cwd: dir, timeoutMs: 180000 });
   const baseline = r.status === 0 ? `pass - verify exit:0` : `red - verify exit:${r.status}`;
   const isGit = existsSync(join(dir, ".git"));
   const body = [
@@ -835,7 +886,7 @@ function evalGolden(opts = {}) {
   const golden = opts.only ? goldenAll.filter((e) => e.id === opts.only) : goldenAll;
   if (!golden.length) throw new Error(`eval: no golden entry with id ${opts.only}`);
   const harness = opts.live ? (opts.harness || "opencode") : "stub";
-  const model = opts.live ? (opts.model || resolveTier(harness, "T1", harness === "opencode" ? liveModels("opencode") : null)[0] || null) : null;
+  const model = opts.live ? (opts.model || resolveTier(harness, "T1", knownModels(harness))[0] || null) : null;
   if (opts.live && !model) throw new Error(`eval: no T1 model resolved for harness ${harness} (run factory doctor)`);
   const results = [];
   for (const entry of golden) {
@@ -854,7 +905,7 @@ function evalGolden(opts = {}) {
         const base = ADAPTER_FACTORIES[harness]?.();
         if (!base) throw new Error(`eval: unknown harness ${harness}`);
         adapter = { ...base, run(prompt, o) { return base.run(prompt, { ...o, model }); } };
-        live = harness === "opencode" ? liveModels("opencode") : null;
+        live = knownModels(harness);
       } else {
         adapter = makeStubAdapter(entry.stubReply || []);
       }
@@ -967,7 +1018,15 @@ function runFixtures() {
       const c = a.buildCommand("prompt", { model, level: "L1", worktree: root });
       check(`S3 ${name} command carries model`, c.args.join(" ").includes(model) && c.cmd.length > 0, c.display);
     }
+    const shell = posixShell();
+    check("S3 platform shell resolves", !!shell.cmd, JSON.stringify(shell));
+    const shellCheck = runShellCommand("test -f scripts/tiers.json", { cwd: FACTORY_ROOT });
+    check("S3 platform shell runs POSIX exit test", shellCheck.status === 0, shellCheck.stderr || `exit ${shellCheck.status}`);
     check("S3 prompt-file adapter is manual", makePromptFileAdapter().doctor().status === "manual");
+    dir = join(root, "tier-override"); mkdirSync(dir, { recursive: true });
+    const tierOverride = { ...TRIAGE_ARTEFACT, tier: "T1" };
+    r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: tierOverride }]), harness: "stub", liveModels: null, triageOnly: true, tier: "T3", slug: "tier-override" });
+    check("S3 explicit tier overrides triage", r.outcome === "brief" && r.triage.tier === "T3" && readFileSync(join(r.runDir, "BRIEF.md"), "utf8").includes("Tier:        T3 deep"), r.outcome);
 
     // S3E: CLI main runs when invoked through a symlinked path (tmp dirs and
     // harness skill links resolve through symlinks on macOS and Windows)
@@ -1071,8 +1130,9 @@ function runFixtures() {
     check("S4n reviewer differs and IDs recorded", opLine.includes(`author: stub:${buildModel}`) && opLine.includes(`reviewer: stub:${reviewModelExp}`) && buildModel !== reviewModelExp, opLine);
 
     // S3C: Copilot flags precede -p <prompt>; Claude prompt sits right after -p
-    const cop = ADAPTER_FACTORIES.copilot().buildCommand("prompt", { model: "m", level: "L1", worktree: root });
+    const cop = ADAPTER_FACTORIES.copilot().buildCommand("prompt", { model: "m", level: "L1", worktree: root, reasoningEffort: "max", context: "long_context" });
     check("S3C copilot arg order", cop.args[cop.args.length - 2] === "-p" && cop.args[cop.args.length - 1] === "prompt" && cop.args.indexOf("--add-dir") < cop.args.indexOf("-p"), cop.args.join(" "));
+    check("S3C copilot tier settings", cop.args.includes("--reasoning-effort") && cop.args.includes("max") && cop.args.includes("--context") && cop.args.includes("long_context"), cop.args.join(" "));
     const cla = ADAPTER_FACTORIES.claude().buildCommand("prompt", { model: "m", level: "L1", worktree: root });
     check("S3C claude prompt after -p", cla.args[cla.args.indexOf("-p") + 1] === "prompt", cla.args.join(" "));
 
@@ -1083,7 +1143,11 @@ function runFixtures() {
     r = runJob({ target: dir, question: "add marker", adapter: makeStubAdapter([{ reply: TRIAGE_ARTEFACT }]), harness: "stub", liveModels: null, triageOnly: true, slug: "dup" });
     check("S4o run id unique, sentinel kept", r.runDir !== dupDir && readFileSync(join(dupDir, "sentinel.txt"), "utf8") === "keep\n", r.runDir);
 
-    // Doctor marks unverified model lists; adopt refuses a second write; eval writes a report
+    // Recorded Copilot probes cover every configured tier; doctor still marks
+    // harnesses without a live or verified list as unverified.
+    const copilotModels = verifiedModels("copilot");
+    const configuredCopilot = ["T1", "T2", "T3"].flatMap((tier) => TIERS.copilot[tier]);
+    check("S3D Copilot tier IDs are verified", copilotModels && configuredCopilot.every((m) => copilotModels.has(m)), [...configuredCopilot].join(" "));
     const docRow = doctorAll().find((x) => x.name === "claude");
     check("S3D doctor marks claude unverified", docRow.note.includes("unverified") || docRow.status === "missing", docRow.note);
     dir = join(root, "adopt2"); mkdirSync(dir, { recursive: true });
@@ -1128,7 +1192,7 @@ function main(argv) {
   if (cmd === "--check") return runFixtures();
   if (cmd === "doctor") {
     const rows = doctorAll();
-    for (const r of rows) console.log(`${r.name.padEnd(12)} ${r.status.padEnd(8)} present=${r.present} flags=${r.flagsOk} models=${r.models ?? "?"} tiers[${r.tiers}] ${r.note}`.slice(0, 200));
+    for (const r of rows) console.log(`${r.name.padEnd(12)} ${r.status.padEnd(8)} present=${r.present} flags=${r.flagsOk} models=${r.models ?? "?"} tiers[${r.tiers}]${r.settings ? ` settings[${r.settings}]` : ""} ${r.note}`.slice(0, 240));
     const configFiles = [".github/muse-instructions.md", ".github/agents/factory-t1.md", ".github/agents/factory-t2.md", ".github/agents/factory-t3.md", ".claude/settings.json", ".codex/config.toml", "opencode.jsonc", "scripts/tiers.json", "scripts/job-types.json"];
     const missing = configFiles.filter((f) => !existsSync(join(FACTORY_ROOT, f)));
     console.log(missing.length ? `configs: MISSING ${missing.join(", ")}` : `configs: ${configFiles.length}/${configFiles.length} present in factory repo`);
@@ -1179,6 +1243,11 @@ function main(argv) {
     const question = questionParts.join(" ").trim();
     if (!question) { console.error("usage: factory.mjs run \"<question>\" [--harness H] [--tier T] [--level L] [--budget B] [--triage-only] [--slug S]"); return 2; }
     const harness = flag("--harness") || "opencode";
+    const tier = flag("--tier");
+    if (tier && !/^T[123]$/.test(tier)) {
+      console.error(`run: invalid tier "${tier}"; expected T1, T2 or T3`);
+      return 2;
+    }
     let adapter = null;
     const stubFile = flag("--stub-file");
     if (harness === "stub") {
@@ -1188,6 +1257,7 @@ function main(argv) {
     const r = runJob({
       target: process.cwd(), question, harness, adapter: adapter || undefined,
       level: flag("--level"), budget: flag("--budget"), slug: flag("--slug"),
+      tier,
       triageOnly: rest.includes("--triage-only"),
       enrich: rest.includes("--enrich"),
       allowOwnerDecision: rest.includes("--allow-owner"),

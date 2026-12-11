@@ -1,5 +1,19 @@
 {
-  "note": "T1/T2/T3 -> model IDs per harness, first available wins. Verified against live model lists 2026-12-10: OpenCode Go (31 models) and GitHub Copilot supported-models docs. Aliases for Claude Code are resolved by its doctor probe. Codex IDs are unverified on this machine (binary absent 2026-12-10); doctor must confirm before a live Codex run.",
+  "note": "T1/T2/T3 -> model IDs per harness, first available wins. OpenCode Go is verified against its live model list. Copilot IDs are verified by successful prompt-mode probes on 2026-12-10 and recorded in verified.copilot. Aliases for Claude Code are resolved by its doctor probe. Codex IDs are unverified on this machine (binary absent 2026-12-10); doctor must confirm before a live Codex run.",
+  "verified": {
+    "copilot": {
+      "checked": "2026-12-10",
+      "method": "copilot --model <id> --reasoning-effort <tier-effort> --context <tier-context> --silent --available-tools '' --output-format json -p 'Reply OK.' completed with exit 0 and reported the requested settings",
+      "models": ["gpt-6-luna", "mai-code-2-flash", "gpt-6.1-terra", "mai-code-2", "gpt-6.2-sol", "claude-opus-5.5"]
+    }
+  },
+  "settings": {
+    "copilot": {
+      "T1": { "reasoningEffort": "high", "context": "default" },
+      "T2": { "reasoningEffort": "medium", "context": "default" },
+      "T3": { "reasoningEffort": "high", "context": "long_context" }
+    }
+  },
   "opencode": {
     "T1": ["opencode-go/muse-ember-1.1-free#high", "opencode-go/glm-5.3-flash#high", "opencode-go/gpt-6-luna#low"],
     "T2": ["opencode-go/qwen3.7-plus#high", "opencode-go/deepseek-v4-pro#high", "opencode-go/glm-5.4#high"],
@@ -7,8 +21,8 @@
   },
   "copilot": {
     "T1": ["gpt-6-luna", "mai-code-2-flash"],
-    "T2": ["gpt-6.1-terra", "mai-code-2", "gpt-5.3-codex"],
-    "T3": ["gpt-6.2-astra", "claude-opus-5.5", "gemini-4-carbon"]
+    "T2": ["gpt-6.1-terra", "mai-code-2"],
+    "T3": ["gpt-6.2-sol", "claude-opus-5.5"]
   },
   "claude": {
     "T1": ["haiku"],

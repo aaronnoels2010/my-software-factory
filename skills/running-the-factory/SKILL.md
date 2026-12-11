@@ -32,8 +32,11 @@ Track this checklist:
    path, so any of these forms works. Say which path you used.
 2. Pick defaults unless the user named others: harness = the harness of this
    session (`opencode`, `claude` or `copilot`), level `L1`, tier auto
-   (triage decides), budget default. For a plan-only request, add
-   `--triage-only` and stop after the brief.
+   (triage decides), budget default. Add `--tier T1`, `--tier T2` or
+   `--tier T3` only when the user explicitly requests a tier or a prior run
+   proves the triage tier wrong. The runner maps the tier to that harness's
+   model and verified settings. For a plan-only request, add `--triage-only`
+   and stop after the brief.
 3. Run doctor in the target repo:
    `node <factory>/scripts/factory.mjs doctor`. A `missing` harness means stop and report which
    CLI to install. Do not fall back to hand-running the loop.
@@ -51,6 +54,9 @@ Track this checklist:
 
 - The runner is the only writer of the run record. Do not edit `RUN.md`,
   `REPORT.md` or trace files by hand.
+- Do not translate a tier into an arbitrary subagent type or omit its model,
+  reasoning and context settings. If the runner reports a missing model or
+  unsupported setting, block the slice; do not silently use an agent default.
 - Never push, deploy, merge or publish. L2 acts need the brief to name them.
 - When the CLI cannot run here, end with the output block and outcome
   `blocked`, reason: runner CLI unavailable. Name the missing piece.
