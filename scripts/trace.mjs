@@ -539,6 +539,8 @@ async function main(argv) {
 // </impl>
 
 async function check() {
+  // Exit codes 126/137/143, SIGTERM relay, chmod, symlinks and sh pipes behave differently on Windows.
+  const posix = process.platform !== "win32";
   const tmp = mkdtempSync(join(tmpdir(), "trace-check-"));
   const must = (cond, msg) => {
     if (!cond) throw new Error(msg);
@@ -750,11 +752,13 @@ async function check() {
     must(crash.status === 64 && /start/i.test(crash.stderr) && !/SyntaxError/.test(crash.stderr), "cli: an empty trace file must give a usage error, not a stack trace");
 
     // exit codes of the wrapped command
-    const noexec = join(tmp, "noexec");
-    writeFileSync(noexec, "#!/bin/sh\n", { mode: 0o644 });
-    must((await runCommand(runDir, { file: "run", phase: "verify" }, [noexec], false)).status === 126, "run: a file that cannot be executed must give 126");
-    const killed = await runCommand(runDir, { file: "run", phase: "verify" }, [node, "-e", "process.kill(process.pid,'SIGKILL')"], false);
-    must(killed.status === 128 + osConstants.signals.SIGKILL, `run: a killed command must give 128+signal, got ${killed.status}`);
+    if (posix) {
+      const noexec = join(tmp, "noexec");
+      writeFileSync(noexec, "#!/bin/sh\n", { mode: 0o644 });
+      must((await runCommand(runDir, { file: "run", phase: "verify" }, [noexec], false)).status === 126, "run: a file that cannot be executed must give 126");
+      const killed = await runCommand(runDir, { file: "run", phase: "verify" }, [node, "-e", "process.kill(process.pid,'SIGKILL')"], false);
+      must(killed.status === 128 + osConstants.signals.SIGKILL, `run: a killed command must give 128+signal, got ${killed.status}`);
+    }
 
     // big output stays bounded
     const big = await runCommand(runDir, { file: "run", phase: "verify" }, [node, "-e", "process.stdout.write('x'.repeat(3_000_000))"], false);
@@ -787,7 +791,7 @@ async function check() {
     hostile((d) => { rmSync(join(d, "trace"), { recursive: true }); writeFileSync(join(d, "trace"), "x"); }, /not a folder/i, "trace as a file");
     hostile((d) => { mkdirSync(join(d, "evidence")); writeFileSync(join(d, "trace", "x.jsonl"), goodLine({ evidence: { exit: 0, ms: 1, out: "evidence/", sha: "0".repeat(12) } })); }, /evidence\.out/i, "evidence.out naming a folder");
     hostile((d) => { writeFileSync(join(d, "trace", "x.jsonl"), goodLine({ evidence: { exit: 0, ms: 1, out: "evidence/../../x.txt", sha: "0".repeat(12) } })); }, /evidence\.out/i, "evidence.out with ..");
-    hostile((d) => { mkdirSync(join(d, "evidence")); writeFileSync(join(d, "secret.txt"), "x"); symlinkSync(join(d, "secret.txt"), join(d, "evidence", "l.txt")); writeFileSync(join(d, "trace", "x.jsonl"), goodLine({ evidence: { exit: 0, ms: 1, out: "evidence/l.txt", sha: "0".repeat(12) } })); }, /regular file/i, "evidence that is a symlink");
+    if (posix) hostile((d) => { mkdirSync(join(d, "evidence")); writeFileSync(join(d, "secret.txt"), "x"); symlinkSync(join(d, "secret.txt"), join(d, "evidence", "l.txt")); writeFileSync(join(d, "trace", "x.jsonl"), goodLine({ evidence: { exit: 0, ms: 1, out: "evidence/l.txt", sha: "0".repeat(12) } })); }, /regular file/i, "evidence that is a symlink");
 
     // a trace file with no final newline still takes the next line on its own line
     const nonl = join(tmp, "runs", "20260106-nonl");
@@ -818,19 +822,21 @@ async function check() {
     must(twoStarts.filter((r) => r.status === 0).length === 1, "parallel: only one start may win");
 
     // a signal reaches the wrapped command, and the trace still gets its line
-    const sig = spawn(node, [self, "run", par, "--file", "run", "--phase", "verify", "--", node, "-e", "console.log('ready');setInterval(()=>{},1000)"], { stdio: ["ignore", "pipe", "pipe"] });
-    const within = (promise, what) =>
-      Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error(`signal: ${what} took over 10 s`)), 10_000).unref())]);
-    let sigCode;
-    try {
-      await within(new Promise((ready) => sig.stdout.on("data", (d) => String(d).includes("ready") && ready())), "the command never became ready");
-      sig.kill("SIGTERM");
-      sigCode = await within(new Promise((done) => sig.on("close", (code) => done(code))), "the wrapper stop");
-    } finally {
-      sig.kill("SIGKILL");
+    if (posix) {
+      const sig = spawn(node, [self, "run", par, "--file", "run", "--phase", "verify", "--", node, "-e", "console.log('ready');setInterval(()=>{},1000)"], { stdio: ["ignore", "pipe", "pipe"] });
+      const within = (promise, what) =>
+        Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error(`signal: ${what} took over 10 s`)), 10_000).unref())]);
+      let sigCode;
+      try {
+        await within(new Promise((ready) => sig.stdout.on("data", (d) => String(d).includes("ready") && ready())), "the command never became ready");
+        sig.kill("SIGTERM");
+        sigCode = await within(new Promise((done) => sig.on("close", (code) => done(code))), "the wrapper stop");
+      } finally {
+        sig.kill("SIGKILL");
+      }
+      const lastLine = JSON.parse(lines(par, "run").at(-1));
+      must(sigCode === 143 && lastLine.evidence?.exit === 143, `signal: wrapper exit ${sigCode}, line ${JSON.stringify(lastLine.evidence)}`);
     }
-    const lastLine = JSON.parse(lines(par, "run").at(-1));
-    must(sigCode === 143 && lastLine.evidence?.exit === 143, `signal: wrapper exit ${sigCode}, line ${JSON.stringify(lastLine.evidence)}`);
 
     // a descendant that keeps the pipes open must not hold the wrapper
     const held = Date.now();
@@ -839,15 +845,17 @@ async function check() {
     must(grand.status === 0 && grand.stdout.includes("hi") && Date.now() - held < 2000, `pipes: wrapper waited ${Date.now() - held} ms for a descendant`);
 
     // a reader that closes early (| head -1) must not hang the wrapper, and the line is still written
-    const before1 = lines(par, "run").length;
-    const closed = spawnSync(
-      "sh",
-      ["-c", '"$0" "$1" run "$2" --file run --phase verify -- "$0" -e "$SCRIPT" 2>/dev/null | head -1', node, self, par],
-      { encoding: "utf8", timeout: 15_000, env: { ...process.env, SCRIPT: "for(let i=0;i<200000;i++)console.log('line '+i)" } }
-    );
-    must(!closed.error && closed.stdout.trim() === "line 0", `echo: a closed reader hung the wrapper: ${closed.error?.message ?? closed.stdout.slice(0, 40)}`);
-    const closedLine = JSON.parse(lines(par, "run").at(-1));
-    must(lines(par, "run").length === before1 + 1 && closedLine.event === "command" && closedLine.evidence.exit === 0, "echo: the trace line is missing after a closed reader");
+    if (posix) {
+      const before1 = lines(par, "run").length;
+      const closed = spawnSync(
+        "sh",
+        ["-c", '"$0" "$1" run "$2" --file run --phase verify -- "$0" -e "$SCRIPT" 2>/dev/null | head -1', node, self, par],
+        { encoding: "utf8", timeout: 15_000, env: { ...process.env, SCRIPT: "for(let i=0;i<200000;i++)console.log('line '+i)" } }
+      );
+      must(!closed.error && closed.stdout.trim() === "line 0", `echo: a closed reader hung the wrapper: ${closed.error?.message ?? closed.stdout.slice(0, 40)}`);
+      const closedLine = JSON.parse(lines(par, "run").at(-1));
+      must(lines(par, "run").length === before1 + 1 && closedLine.event === "command" && closedLine.evidence.exit === 0, "echo: the trace line is missing after a closed reader");
+    }
 
     // a descendant that keeps writing must not hold the wrapper past a hard deadline
     const chatty = Date.now();
@@ -862,12 +870,14 @@ async function check() {
     must(quick.status === 3 && Date.now() - fast < 3500, `pipes: a fast descendant held the wrapper for ${Date.now() - fast} ms`);
 
     // a slow reader on a shell pipe must still receive all the output
-    const piped = spawnSync(
-      "sh",
-      ["-c", '"$0" "$1" run "$2" --file run --phase verify -- "$0" -e "$SCRIPT" 2>/dev/null | (sleep 1; wc -c)', node, self, par],
-      { encoding: "utf8", env: { ...process.env, SCRIPT: "const b='x'.repeat(1<<20);for(let i=0;i<8;i++)process.stdout.write(b)" } }
-    );
-    must(Number(piped.stdout.trim()) === 8 * (1 << 20), `echo: a slow reader on a pipe got ${piped.stdout.trim()} of ${8 * (1 << 20)} bytes`);
+    if (posix) {
+      const piped = spawnSync(
+        "sh",
+        ["-c", '"$0" "$1" run "$2" --file run --phase verify -- "$0" -e "$SCRIPT" 2>/dev/null | (sleep 1; wc -c)', node, self, par],
+        { encoding: "utf8", env: { ...process.env, SCRIPT: "const b='x'.repeat(1<<20);for(let i=0;i<8;i++)process.stdout.write(b)" } }
+      );
+      must(Number(piped.stdout.trim()) === 8 * (1 << 20), `echo: a slow reader on a pipe got ${piped.stdout.trim()} of ${8 * (1 << 20)} bytes`);
+    }
 
     // "--" as the value of a flag is a value, not the start of the command
     const dashes = cli("event", par, "--file", "run", "--summary", "--", "--phase", "plan", "--event", "assume");
@@ -911,7 +921,7 @@ async function check() {
     rmSync(`${lockFile}.lock`, { recursive: true, force: true });
 
     // verify must list an unreadable evidence file as a problem
-    if (process.getuid?.() !== 0) {
+    if (posix && process.getuid?.() !== 0) {
       const unread = join(tmp, "runs", "20260112-unread");
       mkdirSync(unread, { recursive: true });
       start(unread, { file: "run", actor: "a", model: "m", harness: "h" });
@@ -928,7 +938,7 @@ async function check() {
     }
 
     // the exit code of the command survives a failed trace write
-    if (process.getuid?.() !== 0) {
+    if (posix && process.getuid?.() !== 0) {
       const ro = join(tmp, "runs", "20260110-ro");
       mkdirSync(ro, { recursive: true });
       start(ro, { file: "run", actor: "a", model: "m", harness: "h" });

@@ -18,4 +18,4 @@ Sources: 8
 | scripts/repo-map-scan.mjs | - | Writes the facet pages and verifies each Basis hash. |
 | scripts/trace.mjs | - | Writes and verifies the JSONL trace of a run; wraps a command and saves its redacted output as evidence. |
 
-Basis: scripts/check-links.mjs@c9021a2a3458, scripts/check-run.mjs@8bd9fd0dc7de, scripts/check-skills.mjs@21c8c7bee82e, scripts/factory.mjs@3fa4d760924c, scripts/install.mjs@db1fd9792166, scripts/knowledge-mcp.mjs@4358b4f11940, scripts/repo-map-scan.mjs@ae6108560b1c, scripts/trace.mjs@f17314b165e0
+Basis: scripts/check-links.mjs@c9021a2a3458, scripts/check-run.mjs@8bd9fd0dc7de, scripts/check-skills.mjs@21c8c7bee82e, scripts/factory.mjs@1c6ed16331a8, scripts/install.mjs@db1fd9792166, scripts/knowledge-mcp.mjs@4358b4f11940, scripts/repo-map-scan.mjs@ae6108560b1c, scripts/trace.mjs@a4a8a76b5d5b

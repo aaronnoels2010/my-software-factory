@@ -943,8 +943,10 @@ function evalGolden(opts = {}) {
 }
 
 // ---------------------------------------------------------------- check ----
+const fixtureDirs = [];
 function tmpGitRepo() {
   const dir = mkdtempSync(join(tmpdir(), "factory-fixture-"));
+  fixtureDirs.push(dir);
   spawnSync("git", ["init", "-q"], { cwd: dir });
   spawnSync("git", ["config", "user.email", "fixture@example.invalid"], { cwd: dir });
   spawnSync("git", ["config", "user.name", "Fixture"], { cwd: dir });
@@ -1179,6 +1181,7 @@ function runFixtures() {
     console.error("factory --check: FAIL exception", e);
   } finally {
     rmSync(root, { recursive: true, force: true });
+    for (const d of fixtureDirs.splice(0)) rmSync(d, { recursive: true, force: true });
   }
   if (!problems.length) console.log("factory --check: ok - S2/S3/S4/S5/S6/S8 fixtures pass");
   return problems.length ? 1 : 0;

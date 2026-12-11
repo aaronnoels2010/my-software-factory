@@ -41,3 +41,5 @@ Format: `YYYY-MM-DD | module | fact in one sentence | path:line`
 2026-12-10 | factory-runner | Installer test in an isolated home found the CLI main check fail through symlinked paths; the check now resolves the real path first. | scripts/factory.mjs:1193
 2026-12-11 | knowledge-mcp | On a CRLF checkout (Windows, core.autocrlf) the server dropped the last frontmatter key of every skill and hashed raw CRLF bytes against git's LF hashes; it now parses past the CR and accepts the raw or the LF hash. | scripts/knowledge-mcp.mjs:152
 2026-12-11 | repo-map | The scanner now writes the LF-form hash, so a CRLF and an LF checkout produce identical Basis pairs; verify still accepts a hash made from raw CRLF bytes. | scripts/repo-map-scan.mjs:307
+2026-12-11 | tracing | trace --check now skips its POSIX-only cases (exit 126/137/143, SIGTERM relay, sh pipes, chmod, symlink) on Windows, so the self-test passes there; the tool itself was already portable. | scripts/trace.mjs:543
+2026-12-11 | factory-runner | factory --check removed only its root folder and left 7 factory-fixture-* folders in the temp dir per run; it now removes every fixture repo. | scripts/factory.mjs:946
