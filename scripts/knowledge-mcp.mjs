@@ -84,7 +84,7 @@ function parseFrontmatter(text) {
   if (end === -1) return {};
   const out = {};
   for (const line of text.slice(3, end).split(/\r?\n/)) {
-    const m = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    const m = line.match(/^([A-Za-z0-9_-]+):\s*(.*?)\s*$/);
     if (m) out[m[1]] = m[2].replace(/^["']|["']$/g, "").trim();
   }
   return out;
@@ -143,6 +143,12 @@ function hashContent(workRoot, content) {
   return h.update(content).digest("hex");
 }
 
+// git hashes the LF form of a text file. A checkout with core.autocrlf (Windows) holds CRLF.
+function lfForm(content) {
+  if (content.includes(0) || !content.includes("\r\n")) return content;
+  return Buffer.from(content.toString("latin1").replace(/\r\n/g, "\n"), "latin1");
+}
+
 function basisVerdict(workRoot, pair) {
   if (!pair.hash || pair.hash.length !== 12) return "missing";
   const real = safeFile(workRoot, pair.path);
@@ -153,8 +159,8 @@ function basisVerdict(workRoot, pair) {
   } catch {
     return "missing";
   }
-  const computed = hashContent(workRoot, content);
-  return computed.slice(0, 12) === pair.hash ? "fresh" : "stale";
+  const matches = (bytes) => hashContent(workRoot, bytes).slice(0, 12) === pair.hash;
+  return matches(content) || matches(lfForm(content)) ? "fresh" : "stale";
 }
 
 function worstVerdict(rootDir, record) {
@@ -1646,10 +1652,21 @@ async function runCheck() {
     );
     fs.writeFileSync(page, `# Page\n\nBasis: target.md@${good}\n`);
     must(buildMap(temp).stale.length === 0, "staleness: a restored valid pair must be fresh");
+    fs.writeFileSync(path.join(temp, "target.md"), "hello\r\n");
+    must(buildMap(temp).stale.length === 0, "staleness: a CRLF checkout must match the hash of its LF form");
     fs.unlinkSync(path.join(temp, "target.md"));
     must(
       buildMap(temp).stale.some((s) => s.verdict === "missing" && s.basis.includes("target.md")),
       "staleness: a deleted target must report missing for its pair"
+    );
+    fs.mkdirSync(path.join(temp, "skills", "b"), { recursive: true });
+    fs.writeFileSync(
+      path.join(temp, "skills", "b", "SKILL.md"),
+      "---\r\nname: b\r\ndescription: test. Use when testing.\r\n---\r\n# B\r\n"
+    );
+    must(
+      buildMap(temp).skills.some((s) => s.name === "b" && s.trigger === "Use when testing."),
+      "frontmatter: a CRLF skill must keep its last key"
     );
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });

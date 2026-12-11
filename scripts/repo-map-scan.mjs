@@ -292,11 +292,19 @@ function walk(root, config) {
 
 // ---------- hashing ----------
 
-function hashBytes(root, buffer) {
+// git hashes the LF form of a text file. A checkout with core.autocrlf (Windows) holds CRLF.
+function lfForm(buffer) {
+  if (buffer.includes(0) || !buffer.includes("\r\n")) return buffer;
+  return Buffer.from(buffer.toString("latin1").replace(/\r\n/g, "\n"), "latin1");
+}
+
+function digest(root, buffer) {
   const isGit = fs.existsSync(path.join(root, ".git"));
   const hash = isGit ? crypto.createHash("sha1").update(`blob ${buffer.length}\0`) : crypto.createHash("sha256");
   return hash.update(buffer).digest("hex").slice(0, 12);
 }
+
+const hashBytes = (root, buffer) => digest(root, lfForm(buffer));
 
 function readSource(root, rel) {
   const full = containedPath(root, rel);
@@ -619,7 +627,7 @@ function verify(root, config, { quiet = false } = {}) {
         continue;
       }
       const actual = hashBytes(root, raw);
-      if (actual === pair.hash) {
+      if (actual === pair.hash || digest(root, raw) === pair.hash) {
         if (!quiet) console.log(`fresh   | ${name} | ${row} | ${pair.path}`);
         continue;
       }
@@ -737,6 +745,20 @@ function check() {
     fs.writeFileSync(latin, Buffer.concat([Buffer.from("route('/api/latin'); "), Buffer.from([0xc3])]));
     scan(dir, config, { quiet: true });
     must(silently(() => verify(dir, config, { quiet: true })) === 0, "verify rejected a non-UTF8 source");
+
+    // A CRLF checkout hashes as its LF form, so a page written on Linux stays fresh on Windows.
+    const eol = path.join(dir, "src/routes/eol.ts");
+    fs.writeFileSync(eol, "route('/api/eol');\n");
+    scan(dir, config, { quiet: true });
+    fs.writeFileSync(eol, "route('/api/eol');\r\n");
+    must(silently(() => verify(dir, config, { quiet: true })) === 0, "verify rejected a CRLF copy of an unchanged source");
+    const eolPage = pagePath(dir, config, "endpoints");
+    const crlfHash = digest(dir, Buffer.from("route('/api/eol');\r\n"));
+    fs.writeFileSync(
+      eolPage,
+      fs.readFileSync(eolPage, "utf8").replace(/(src\/routes\/eol\.ts@)[0-9a-f]{12}/, `$1${crlfHash}`)
+    );
+    must(silently(() => verify(dir, config, { quiet: true })) === 0, "verify rejected a hash made from the CRLF bytes");
 
     // Two rows with the same match keep separate summaries.
     const dup = path.join(dir, "src/routes/dup.ts");

@@ -53,7 +53,7 @@ Store reasons, invariants and entry points. Compute edges. A stored list of call
 
 A page copies no code. It cites `path:line` and states what the code cannot say about itself.
 
-`Basis:` holds one hash per cited file: `path@<git blob sha>` from `git hash-object`, or `path@<sha256 first 12>` when the repo is not git. A mismatch means the page is stale; mark it and fall back to code.
+`Basis:` holds one hash per cited file: `path@<git blob sha>` from `git hash-object`, or `path@<sha256 first 12>` when the repo is not git. Both hash the LF form of the file, so a CRLF checkout agrees with an LF checkout. A mismatch means the page is stale; mark it and fall back to code.
 
 A generated base is read-only. When a tool builds the pages from data files, write the data file and run the rebuild; an edit to the generated page is lost on the next run. A page or entry marked as human origin is never rewritten by an agent.
 
