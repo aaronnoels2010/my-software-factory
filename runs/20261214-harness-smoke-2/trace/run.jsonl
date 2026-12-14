@@ -1,0 +1,2 @@
+{"v":1,"ts":"2026-12-14T09:54:04Z","seq":1,"actor":"orchestrator","model":"copilot-main","harness":"copilot","phase":"intake","slice":null,"event":"start","summary":"harness smoke test 2, baseline first","outcome":"info"}
+{"v":1,"ts":"2026-12-14T09:56:42Z","seq":2,"actor":"orchestrator","model":"copilot-main","harness":"copilot","phase":"report","slice":null,"event":"end","summary":"run finished","outcome":"pass"}

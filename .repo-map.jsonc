@@ -10,6 +10,6 @@
   },
   "synonyms": {
     "staleness": ["Basis", "stale", "fresh"],
-    "validator": ["check-skills", "check-run"]
+    "validator": ["check-skills", "agents"]
   }
 }

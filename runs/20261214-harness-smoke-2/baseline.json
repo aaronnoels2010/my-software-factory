@@ -1,0 +1,19 @@
+{
+  ".github/agents/factory-t1.md": "a35e45bc27f7482768e29511666b6a2f378f2ca0",
+  ".github/agents/factory-t2.md": "d4ed4251a8395385d14d599ff776c20b2fd865a0",
+  ".github/agents/factory-t3.md": "a6cfa20b384f2e8a678261733c9304c91a6c8dd9",
+  ".github/workflows/verify.yml": "e913e62a3ad3067d55a837325ea3f0eea9040420",
+  "knowledge/journal.md": "ddc42d86926a1368a731abfcc74e78f5d4c6b651",
+  "knowledge/repo-map/scripts.md": "bd3fcfe8741f63cd4f54a89d87fb23a0440fccbd",
+  "knowledge/repo-map/skills.md": "8749eacea2600df61608d89ef55dc9875dfe67e8",
+  "skills/orchestrating-factory/SKILL.md": "dabe542c4548af395c517413df980e8eb38dc4f1",
+  "skills/running-the-factory/SKILL.md": "7da6a993de2dc1229345793a34807411e9036243",
+  "runs/20261214-harness-smoke/BRIEF.md": "fb74d4cbfbf7de3e24bcbb6cf3d54fd19a119b0b",
+  "runs/20261214-harness-smoke/RUN.md": "1fbc2dadd1004a5107ab9941cf79e035f23807bc",
+  "runs/20261214-harness-smoke/baseline.json": "4f10c1ddcf228892ab8f13be2bd2c4a6a63c07b0",
+  "runs/20261214-harness-smoke/check.mjs": "33f02223d70399b4bb2a05528ec7a44621598b84",
+  "runs/20261214-harness-smoke/trace/run.jsonl": "116fc737f66600a7dc57a60c41e23b506b24db56",
+  "runs/20261214-harness-smoke/trace/s1.jsonl": "7f53b426eb168349414a63371fa6d9fa9ece0c12",
+  "scratch/smoke.txt": "e33f0c492c9258378535b1ac065cdc05468f141b",
+  "scripts/gate.mjs": "2b02deabc0d9920e38ecc77ddc4a4277781fc0c4"
+}

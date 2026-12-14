@@ -1,0 +1,4 @@
+{"v":1,"ts":"2026-12-14T10:14:09Z","seq":1,"actor":"orchestrator","model":"session-main","harness":"copilot","phase":"intake","slice":null,"event":"start","summary":"subagent end-to-end test","outcome":"info"}
+{"v":1,"ts":"2026-12-14T10:14:09Z","seq":2,"actor":"orchestrator","model":"session-main","harness":"copilot","phase":"plan","slice":null,"event":"assume","summary":"T2 writes via task tool agent factory-t2; T3 reviews via task tool agent factory-t3","outcome":"info"}
+{"v":1,"ts":"2026-12-14T10:15:26Z","seq":3,"actor":"orchestrator","model":"session-main","harness":"copilot","phase":"report","slice":null,"event":"end","summary":"run finished","outcome":"pass"}
+{"v":1,"ts":"2026-12-14T10:17:45Z","seq":4,"actor":"orchestrator","model":"session-main","harness":"copilot","phase":"review","slice":null,"event":"handoff","summary":"session log: subagent factory-t2 model gpt-6.1-terra, factory-t3 model gpt-6.2-sol; reviewer ship","outcome":"info"}

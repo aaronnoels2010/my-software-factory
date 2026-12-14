@@ -1,0 +1,3 @@
+{"v":1,"ts":"2026-12-14T10:14:09Z","seq":1,"actor":"factory-t2","model":"unknown","harness":"copilot","phase":"intake","slice":1,"event":"start","summary":"start of s1","outcome":"info"}
+{"v":1,"ts":"2026-12-14T10:14:54Z","seq":2,"actor":"factory-t2","model":"unknown","harness":"copilot","phase":"verify","slice":1,"event":"command","summary":"node runs/20261214-subagent-e2e/check.mjs","outcome":"pass","evidence":{"exit":0,"ms":194,"out":"evidence/s1-2.txt","sha":"4e4bd6634395"}}
+{"v":1,"ts":"2026-12-14T10:15:26Z","seq":3,"actor":"factory-t2","model":"unknown","harness":"copilot","phase":"build","slice":1,"event":"end","summary":"sub.txt written; exit test exit 0","outcome":"pass"}

@@ -19,13 +19,13 @@ Track this checklist:
 - [ ] 7. Revert commit named
 ```
 
-1. Collect the slices from `RUN.md`. Keep a slice only when its row is `done` with evidence. Output: the landable list and the rejected list with reasons.
+1. Collect the slices from `RUN.md`, or from the orchestrator's Report block in assisted mode. Keep a slice only when its row is `done` with evidence. Output: the landable list and the rejected list with reasons.
 2. Order the list by dependency: schema before code, interface before callers, code before docs that describe it. Output: the merge order.
 3. Create one landing branch from the base commit. Apply one slice at a time, and run that slice's own check after each one. Output: a branch and a check result per step.
 4. Resolve a conflict by ownership. The slice that owns the file redoes its change on top of the other slice; a wholesale `ours` or `theirs` pick is not a resolution. If two slices own the file, the plan was wrong: stop and serialize them.
 5. Run the combined check once, on the whole branch, at the end. Output: one command and one result.
 6. Write one commit per slice. Subject in Conventional Commits 1.0.0; body names the check that proves the slice. Squash the commits only when the slices together are one behavior.
-7. Write the pull request body from the `REPORT.md` fields: goal, slices, evidence, assumptions, cost, not verified. Push and open the pull request only at L2. At L1 stop at the local commit and the written description.
+7. Write the pull request body from the Report block: outcome, chain, tiers used, evidence, assumptions, not verified. Push and open the pull request only at L2. At L1 stop at the local commit and the written description.
 8. Name the revert before you need it: the command that restores the last good state. Revert the slice commits in reverse order. When the landing used a merge commit, revert that merge commit instead. Never rewrite a shared branch.
 
 ## Rules
@@ -34,8 +34,8 @@ Track this checklist:
 - Do not force-push a shared branch. Do not rewrite history after another person has read it.
 - The reviewer never authors the landing commit.
 - Do not add an unrelated fix during landing. That is a new slice with its own check.
-- A landed slice updates its row in `RUN.md` with the commit id, in the same change.
-- Outward acts are L2: push, merge, publish and release need the level named in the brief. Say so before you do any of them.
+- In unattended mode, a landed slice updates its row in `RUN.md` with the commit id, in the same change.
+- Outward acts are L2: push, merge, publish and release need the level named in the request. Say so before you do any of them.
 
 ## Output
 

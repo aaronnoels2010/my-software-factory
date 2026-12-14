@@ -7,11 +7,7 @@
       "Grep",
       "Glob",
       "Bash(node scripts/check-*.mjs*)",
-      "Bash(node scripts/factory.mjs doctor*)",
-      "Bash(node scripts/factory.mjs --check*)",
-      "Bash(node */scripts/factory.mjs doctor*)",
-      "Bash(node */scripts/factory.mjs --check*)",
-      "Bash(node */scripts/check-run.mjs*)"
+      "Bash(node scripts/agents.mjs*)"
     ],
     "deny": [
       "Bash(git push*)",
@@ -19,5 +15,5 @@
       "Bash(rm -rf*)"
     ]
   },
-  "note": "L0/L1/L2 mapping for Claude Code. The factory runner translates brief levels to per-call permission flags; these settings mirror the same boundaries for interactive sessions."
+  "note": "L0/L1/L2 boundaries from orchestrating-factory for Claude Code sessions: plan mode by default, no push or merge."
 }

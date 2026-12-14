@@ -10,7 +10,7 @@ https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices
 
 ```text
 knowledge/     workspace memory, see the section below
-scripts/       link-skills.sh, check-skills.mjs, trace.mjs, factory.mjs, check-run.mjs
+scripts/       check-skills.mjs, agents.mjs, tiers.json, install.mjs, link-skills.sh, knowledge-mcp.mjs, repo-map-scan.mjs
 skills/        one folder per skill
 ```
 
@@ -80,7 +80,7 @@ last and loop back to the failing step until it passes.
 ## Unattended runs
 
 A skill that can stop must leave four things: the partial result, the assumption
-it took, the reason in `RUN.md`, and what would unblock it. A run that ends
+it took, the reason (in `RUN.md` in unattended mode), and what would unblock it. A run that ends
 `blocked` is a result. A run that waits for a person is a failure.
 
 ## Cross-references

@@ -16,8 +16,9 @@ Depended on by: nothing
 | A stale copy, a broken link or a link to another path exits 1 | `scripts/check-links.mjs` |
 | A skill with no entry in a target folder is reported as missing, and fails only with `--strict` | `scripts/check-links.mjs` |
 | Content is compared by file hash, so a copy and a link give the same verdict | `scripts/check-links.mjs` |
-| `factory <name> ...` runs `scripts/<name>.mjs`, else `factory.mjs` | `scripts/install.mjs` |
+| `factory <name> ...` runs `scripts/<name>.mjs`; an unknown name exits 2 | `scripts/install.mjs` |
 | The launcher honours `FACTORY_ROOT`, then the canonical path baked at install | `scripts/install.mjs` |
+| A re-install replaces the canonical folders and removes skills the old manifest placed but this version no longer ships | `scripts/install.mjs` |
 
 ## Gotchas
 
@@ -27,4 +28,4 @@ Depended on by: nothing
 - The launcher does nothing until `~/.factory/bin` is on `PATH`. Without it, a skill uses `node <factory>/scripts/<name>.mjs`.
 - `~/.factory` is a copy, so it goes stale after a repo change. Re-run `scripts/install.mjs`, then `scripts/check-links.mjs` on the harness folders.
 
-Basis: scripts/link-skills.sh@f192b5110787, scripts/check-links.mjs@ffa7ca7cf545, scripts/install.mjs@c3fb89604214
+Basis: scripts/link-skills.sh@f192b5110787, scripts/check-links.mjs@ffa7ca7cf545, scripts/install.mjs@a281c92cd619

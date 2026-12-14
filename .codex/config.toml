@@ -1,6 +1,5 @@
-# Codex defaults for factory-runner sessions.
-# The runner translates brief levels (L0/L1/L2) to sandbox modes per call;
-# these defaults mirror the same boundaries for interactive sessions.
+# Codex defaults for factory sessions. Codex has no agent folder: start a slice
+# with the profile of its tier (t1, t2, t3) and the model ID from scripts/tiers.json.
 
 model_reasoning_effort = "medium"
 

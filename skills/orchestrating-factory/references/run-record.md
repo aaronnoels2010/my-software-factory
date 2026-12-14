@@ -1,98 +1,38 @@
-# Run record templates
+# Run record
 
-Three files per run, in `runs/<YYYYMMDD>-<slug>/`. Keep the labels and the column order: the checker reads them.
-
-## BRIEF.md
-
-```markdown
-# Brief: <slug>
-
-Goal:        <who gets which outcome, in one sentence>
-Type:        feature | bug | docs | changelog | audit | refactor
-Deliverable: <file, page, report, or "repo change">
-Exit test:   <command, page or observation a second person can check>
-Level:       L0 | L1 | L2
-Delegation:  none | readers | readers+writers
-Tier:        T1 cheap | T2 standard | T3 deep
-Budget:      <tool calls or minutes, and the cap on retries>
-Constraints: <hard limits, or "none">
-
-## Source
-
-<links, tickets, commits or documents the job needs; "none">
-```
-
-## RUN.md
+Unattended mode writes one file: `runs/<YYYYMMDD>-<slug>/RUN.md`. Assisted mode
+writes none. Append; change only a slice row's status and evidence. Resume by
+reading the file and continuing at the first row that is not done.
 
 ```markdown
 # Run <YYYYMMDD>-<slug>
 
-Phase:   <phase>
-Started: <YYYY-MM-DD HH:MM>
-Level:   <L0 | L1 | L2>
+Goal:        <who gets which outcome, in one sentence>
+Chain:       <skill> -> <skill>
+Exit test:   `<command>` | <page or observation>
+Level:       L0 | L1 | L2
+Tier:        T1 | T2 | T3
+Budget:      <agents or minutes, and the retry cap>
+Constraints: <hard limits, protected paths, or "none">
 
 ## Slices
 
-| # | Group | Role | Slice | Files | Check | Status | Evidence |
+| # | Group | Agent | Slice | Files | Check | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | G1 | writer | <name> | <path, path> | <command or observation> | pending | - |
+| 1 | G1 | factory-t2 | <name> | <path, path> | `<command>` | pending | - |
 
-Role: `writer` edits files; `reader` explores, reviews or audits and edits nothing.
-Status: `pending`, `running`, `done`, `failed`, `blocked`, `skipped`.
-A `done` row has evidence. A `failed` or `blocked` row puts the reason in Evidence.
-List every path a writer may touch, including a manifest or lockfile.
+Status: `pending`, `running`, `done`, `failed`, `blocked`.
+A `done` row has evidence: `<command> -> exit <n>`.
+A `running` row with no evidence after a crash is read as failed.
 
-## Gates
+## Log
 
-| Gate | Result | Evidence |
-| --- | --- | --- |
-| plan | pending | - |
-| protection | pending | - |
-| evidence | pending | - |
-| second-opinion | pending | - |
-| report | pending | - |
+- <time> assume | <decision> | reversible: yes|no
+- <time> retry | <slice> | attempt <n> on <agent> | <result>
+- <time> block | <reason> | <what would unblock>
+- <time> review | reviewer <agent/model> | verdict ship|ship with notes|block
 
-Result: `pass`, `fail` or `pending`. A pass carries evidence.
-`second-opinion` evidence reads: `author: <id>, reviewer: <id>, verdict: ship|ship with notes|block`.
-From 2026-12-10, the `evidence` gate pass carries a stored exit result:
-`<command> -> exit:<n> evidence/<file>` (checker v2 enforces this).
-A `blocked`/`failed` report is a valid end state: gates may be `fail` or
-`pending` when the report outcome on the Slices line is not `done`.
+## Report
 
-## Decisions and assumptions
-
-- <decision> | because <reason> | reversible: yes|no
-
-## Blocked
-
-- <slice> | reason | what would unblock
-
-## Retries
-
-- <gate or slice> | attempt <n> | result
-
-## Cost
-
-- agents started: <n>
-- retries: <n>
-```
-
-## REPORT.md
-
-```markdown
-# Report: <YYYYMMDD>-<slug>
-
-Goal:
-Type:
-Level:
-Phase reached:
-Slices:       <done>/<total> -> done | failed | blocked
-Evidence:     <command -> result>
-Assumptions:  <decisions taken without a person>
-Blocked:      <slice -> reason -> what would unblock>
-Shipped:      <what changed and where>
-Cost:         <agents started, retries>
-Gaps:         <G-ids opened, proven, written or served> | none
-Curated:      <journal lines folded, pages touched>
-Not verified: <what remains unproved>
+<the Report block from orchestrating-factory>
 ```

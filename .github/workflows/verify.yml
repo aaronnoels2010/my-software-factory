@@ -14,15 +14,13 @@ jobs:
           node-version: "24"
       - name: Skill library checks
         run: node scripts/check-skills.mjs
-      - name: Run-record checker fixtures
-        run: node scripts/check-run.mjs --check
+      - name: Tier agent check
+        run: node scripts/agents.mjs --check
+      - name: Tier agent files match their source
+        run: node scripts/agents.mjs verify
+      - name: Installer fixtures
+        run: node scripts/install.mjs --check
       - name: Knowledge server check
         run: node scripts/knowledge-mcp.mjs --check
       - name: Repo-map check
         run: node scripts/repo-map-scan.mjs --check
-      - name: Trace check
-        run: node scripts/trace.mjs --check
-      - name: Factory runner fixtures (stub adapter, no model calls)
-        run: node scripts/factory.mjs --check
-      - name: Golden eval (stub)
-        run: node scripts/factory.mjs eval

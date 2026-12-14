@@ -24,7 +24,7 @@ Track this checklist:
 4. Read the console and the failed network requests. An uncaught error, a failed request or a hydration warning fails the check even when the page looks correct. Output: the error list, or clean.
 5. Capture the page before the change and after it, at the same viewport and the same state. Output: two image paths with viewport, route and state in the name.
 6. Run the interaction the change exists for. Read its effect from the DOM, the next screen or the stored value, not from the screenshot. Output: the effect and where you read it.
-7. Return the Output block with the slice id. The orchestrator appends it to `RUN.md`; that file has one writer. Then run the command checks with [verifying-changes](../verifying-changes/SKILL.md); a page check does not replace the suite.
+7. Return the Output block with the slice id. The orchestrator adds it to its report, or to `RUN.md` in unattended mode; that file has one writer. Then run the command checks with [verifying-changes](../verifying-changes/SKILL.md); a page check does not replace the suite.
 
 ## Rules
 

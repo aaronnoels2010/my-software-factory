@@ -1504,7 +1504,7 @@ async function runCheck() {
     ["harness link", "knowledge/modules/harness-linking.md"],
     ["adopt a repo", "skills/adopting-repos/SKILL.md"],
     ["Basis hash", "skills/maintaining-workspace-knowledge/SKILL.md"],
-    ["gate rows", "skills/orchestrating-factory/SKILL.md"],
+    ["model tiers", "skills/orchestrating-factory/SKILL.md"],
   ];
   for (const [query, expected] of fixtures) {
     const { results } = searchRepo(root, query, undefined, 5);

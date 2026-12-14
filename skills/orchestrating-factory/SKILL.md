@@ -1,131 +1,153 @@
 ---
 name: orchestrating-factory
-description: Runs a scoped job through intake, plan, build, verify, review and report phases, with parallel slices under one writer per path and gates that must pass before the next phase. Use when a plan must run to completion without a person in the loop, when several agents write at the same time, or when a gate must decide who merges.
+description: Runs a scoped job through plan, build, verify and review with tier subagents chosen per slice, one writer per path, and evidence the orchestrator ran itself. Use when a job has two or more slices, when work must run to the end without a person, or when the model of each subagent must be chosen on purpose.
 ---
 
 # Orchestrating the factory
 
-You own the loop. One brief starts one run. The run ends as `done` or `blocked`; it does not wait for a person.
+The harness runs the loop. There is no runner script. You use the tools your
+harness has: subagents, a shell, file edits and git. Where a name below differs,
+use the nearest equivalent in your harness.
 
 ```text
-adopt -> intake -> scope -> [discover] -> plan -> [explore] -> build (groups: code or docs)
-      -> verify -> review -> report -> curate
+triage -> [scope] -> [plan] -> build -> verify -> review -> report
 ```
 
 Track this checklist:
 
 ```text
-- [ ] 1. Adoption block exists
-- [ ] 2. Brief written; type, level and delegation known
-- [ ] 3. Scope has an exit test; plan groups are disjoint
-- [ ] 4. Evidence and second opinion recorded
-- [ ] 5. Report written
-- [ ] 6. Knowledge base curated
+- [ ] 1. Mode chosen: assisted or unattended
+- [ ] 2. Chain, tier and exit test known (from triage)
+- [ ] 3. Slices have disjoint writer paths
+- [ ] 4. Exit test run by you, with its exit code
+- [ ] 5. Second opinion from a different model, when the chain has review
+- [ ] 6. Outcome reported; new route or gap recorded
 ```
 
-## Start a run
+## Modes
 
-**Runner first.** Read `Runner:` in `knowledge/adoption.md`. When it names
-`scripts/factory.mjs`, or `node <factory>/scripts/factory.mjs doctor` passes
-(see [running-the-factory](../running-the-factory/SKILL.md) for resolving
-`<factory>`), delegate execution to that skill and do not hand-run the steps
-below. Your job becomes the review duties: read `REPORT.md`, re-run
-`factory check-run runs/<id>`, and report the checked outcome. The steps below are
-the manual fallback for a repo or harness with no runner.
-
-1. Create `runs/<YYYYMMDD>-<slug>/` at the repo root. Keep it local while the run is open. Commit `BRIEF.md`, `RUN.md`, `REPORT.md` and `trace/*.jsonl` with the change they prove, so a reviewer can audit the evidence. Never commit scratch output or `evidence/`.
-2. Write `BRIEF.md` from the request: goal, type, deliverable, exit test, level, delegation, constraints.
-3. Run `adopt` when `knowledge/adoption.md` is missing. Start the trace with [tracing-runs](../tracing-runs/SKILL.md): one `start` line in `trace/run.jsonl`, then one line for each assumption, gate, retry and block.
-4. Read the type in the table. If it is missing, infer it, record the assumption, and continue.
-
-Templates: [run record](references/run-record.md).
-
-### Job types
-
-| Type | Work phases | Evidence means |
+| Mode | When | Record |
 | --- | --- | --- |
-| feature | plan, build, verify, review | exit test, suite, build and one docs-impact line |
-| bug | plan, build, verify, review | cause at path:line, failing test red, then green |
-| docs | write, claims | claims pass; links and commands run |
-| changelog | derive, claims | every entry maps to a commit or a run id |
-| audit | audit, triage, fix, re-audit | ranked findings, triage record, re-audit, report reviewed |
-| refactor | plan, build, verify, review | behavior unchanged, suite passes, docs impact |
+| assisted | default; a person reads the reply | none. The reply holds chain, tier, exit test, result |
+| unattended | the request says run to the end, overnight or unattended | one file: `runs/<YYYYMMDD>-<slug>/RUN.md` |
 
-A type selects which work phases run. `report` and `curate` always run. `discover` (panel, prototype, architecture) runs only when the brief names an open question; it needs a decision owner, so the loop does not start it alone. The `build` station makes the deliverable: code for a feature or a bug fix, a document for `docs` and `changelog` (the table calls these `write` and `derive`), findings and fixes for `audit`.
+Assisted mode does not write a `runs/` folder. A one-line change needs no brief,
+no plan and no review subagent. Unattended mode writes one file from
+[the run record](references/run-record.md). Nothing checks it but you, so
+keep it short and true.
 
-### Levels
+## Model selection
 
-| Level | Allowed without a person |
+This is the main control on cost and quality. The tier is a role. The harness
+maps the role to a model.
+
+| Tier | Role | Effort | Agent |
+| --- | --- | --- | --- |
+| T1 cheap | read, search, record, run a named check | low | `factory-t1` |
+| T2 standard | implement, diagnose, review, write a document | medium | `factory-t2` |
+| T3 deep | design, audit, panel, trade-off decision | high | `factory-t3` |
+
+- Take the tier from the route table row. Do not raise it without a reason.
+- The model IDs live only in `scripts/tiers.json`. `node scripts/agents.mjs write`
+  turns them into the `factory-t1/t2/t3` agent files for Copilot and VS Code
+  (`.github/agents/`), Claude Code (`.claude/agents/`) and OpenCode
+  (`.opencode/agents/`). Codex has no agent folder: start the slice with the
+  model ID from `tiers.json`, or the `t1/t2/t3` profile in `.codex/config.toml`.
+- Do not override the model of a tier agent in a call. Change `tiers.json` and
+  regenerate instead, so every harness agrees.
+- Escalate one tier after a failed check. Two escalations are the maximum. A
+  third failure ends the slice as `blocked`.
+
+## Subagents
+
+Use a subagent when it buys something. Do not use one by default.
+
+| Situation | Subagent |
 | --- | --- |
-| L0 | read, explore, audit, review, report; writes only inside `runs/` |
-| L1 | L0 plus edits, tests, local commits and curation; never push, deploy, merge or publish |
-| L2 | L1 plus the outward acts the brief names |
+| a question or a one-file change | none; do it yourself |
+| two or more independent slices | one tier agent per slice, started in the same step |
+| a long read that would flood your context | one T1 reader |
+| the chain ends in review | one reviewer on a different model than the writer |
+| the harness has no subagent tool | none; do the slices in order and mark the review `self-review` |
 
-Proceed on a recorded assumption: naming, file placement, approach inside the approved plan, standard document structure. Block and end the run on scope growth, a protected path, secrets or auth, money, an act above the level, or three gate failures. Write the reason in `RUN.md` and `REPORT.md`.
-
-Requirements and document structures that need an owner stay `candidate`. Never report them as approved.
-
-## Gates
-
-1. No plan without an exit test.
-2. No build without one writer per path in a group.
-3. No done without evidence. A claim of success is not evidence.
-4. No done after a `block` verdict. The reviewer is never the author.
-5. No scope growth mid-run. A slice that needs more stops the run as blocked.
-6. No report, no run.
-7. No run ends with an uncurated journal.
-8. No second orchestrator. When the repo already has a runner, its planner, budgets and gates win: call that runner, fill only the stations it lacks, and never plan the same work twice.
-
-After a change that alters behavior, record one docs-impact line: the documents you updated, or `none` and why. Evidence without that line is incomplete.
-
-The run record carries five gate rows: `plan`, `protection`, `evidence`, `second-opinion`, `report`. The run is done only when all five pass. `curate` has no row of its own; the `report` row carries it, and that row's evidence names the journal lines added. For a prose deliverable, `evidence` is [verifying-claims](../verifying-claims/SKILL.md) and `second-opinion` is its verdict.
-
-Before the report, run `factory trace verify runs/<id>`, then the checker where adoption installed one:
-
-```bash
-factory check-run runs/<id>
-```
-
-`factory` is the launcher in `<factory>/bin`; see [running-the-factory](../running-the-factory/SKILL.md) for resolving `<factory>`. Without it on `PATH`, use `node <factory>/scripts/<name>.mjs`.
-
-It checks presence, not truth. A red result blocks the report.
+The orchestrator does not accept a subagent's claim of success. Run the exit
+test yourself and read its exit code.
 
 ## Parallel slices
 
-- Give each slice a `group`. Slices in one group run at once; groups run in order.
-- Within a group, writer paths are pairwise disjoint. A directory covers its subtree. A manifest or lockfile belongs to one slice only.
-- One verify run per group, after the last writer. Review starts after verify. A reader may run beside a writer only when it does not review a changed path.
-- A failed writer does not cancel its group. Members finish; the failed slice retries alone; the group verify runs again.
-- Retry a gate twice. On the third failure, mark the slice blocked and report it.
-- The orchestrator is the only writer of `RUN.md` and `trace/run.jsonl`. A subagent returns its Output block with its slice id; the orchestrator appends it. A subagent writes its own `trace/s<N>.jsonl`, so no two agents share a trace file.
+- Give each slice a group. Slices in one group run at once; groups run in order.
+- Within a group, writer paths are disjoint. A directory covers its subtree. A
+  manifest or lockfile belongs to one slice only.
+- Run verify once per group, after the last writer. Review starts after verify.
+- A failed writer does not cancel its group. The failed slice retries alone.
+- The orchestrator is the only writer of `RUN.md`. A subagent returns its
+  Output block; you append it.
 
-## Run record
+## Levels
 
-Append lines; change only a slice row's status and evidence. Never rewrite history. A `running` row with no evidence after a crash is read as failed.
+| Level | Allowed without a person |
+| --- | --- |
+| L0 | read, explore, audit, review, report |
+| L1 | L0 plus edits, tests and local commits; never push, deploy, merge or publish |
+| L2 | L1 plus the outward acts the request names |
 
-Resume by reading the brief and the record, then continuing at the first row that is not done.
+The default is L1. Proceed on a recorded assumption for naming, file placement,
+format inside a named standard, and approach inside the plan. Stop and report
+`blocked` on scope growth, a protected path, a secret, money, an act above the
+level, or a third failed check.
+
+## Done means
+
+1. The exit test ran, and you saw exit 0. Quote the command and the exit code.
+2. `git status` and `git diff --stat` show only the paths the slices owned.
+3. When the chain has review, a reviewer on a different model returned
+   `ship` or `ship with notes`. A `block` verdict means not done.
+4. One docs-impact line: the documents you updated, or `none` and why.
+5. Anything you did not run is listed as `Not verified`.
+
+A decision that needs an owner (requirements, architecture, prototype pick)
+ends `candidate`, never `done`. See `knowledge/delegation.md`.
+
+## Learn once
+
+The route table stops the factory from inventing a new approach for each
+request. After the job:
+
+- A composed chain that worked: add it as a row in the
+  [route table](../triaging-requests/references/route-table.md) the second time it is used.
+- A row that failed its check twice: fix the row.
+- A missing capability: one line in `knowledge/gaps.md`.
+- A fact about the repo that the next session needs: one line in
+  `knowledge/journal.md`.
 
 ## Report
 
-`REPORT.md` holds the outcome. Keep it in `runs/<id>/` and reproduce it in the final message.
+End with this block, in the reply and, in unattended mode, in `RUN.md`:
+
+```text
+Outcome:       done | blocked | candidate
+Chain:         <skill> -> <skill>
+Tiers used:    <slice: tier/agent, retries>
+Evidence:      <command -> exit code>
+Changed:       <paths>
+Docs impact:   <paths | none, because ...>
+Assumed:       <decisions taken without a person>
+Blocked:       <item -> what would unblock> | none
+Not verified:  <what did not run>
+Learned:       <route row, gap or journal line> | none
+```
 
 ## Related
 
-- [ingesting-documents](../ingesting-documents/SKILL.md) extracts source content and records its limits.
-- [deriving-requirements](../deriving-requirements/SKILL.md) produces traceable candidate requirements.
-- [facilitating-panels](../facilitating-panels/SKILL.md) challenges an idea with relevant perspectives.
-- [prototyping-ideas](../prototyping-ideas/SKILL.md) tests uncertain assumptions.
-- [designing-architecture](../designing-architecture/SKILL.md) evaluates and records design choices.
-- [scoping-tasks](../scoping-tasks/SKILL.md) and [planning-work](../planning-work/SKILL.md) supply the first two phases.
-- [triaging-requests](../triaging-requests/SKILL.md) writes the brief this loop consumes, with its tier and budget.
-- [diagnosing-failures](../diagnosing-failures/SKILL.md) runs the bug station and produces the cause.
-- [implementing-changes](../implementing-changes/SKILL.md) runs the build phase.
-- [verifying-changes](../verifying-changes/SKILL.md) and [reviewing-code](../reviewing-code/SKILL.md) are the gates.
-- [verifying-ui](../verifying-ui/SKILL.md) supplies the evidence for a slice whose exit test is a page.
-- [landing-changes](../landing-changes/SKILL.md) turns finished slices into one branch and one pull request.
-- [writing-docs](../writing-docs/SKILL.md) runs the write station and derives a changelog from history.
-- [auditing-code](../auditing-code/SKILL.md) is the audit station, with triage and re-audit, plus the scheduled whole-repo pass.
-- [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) runs the final curate phase.
-- [running-the-factory](../running-the-factory/SKILL.md) executes this loop through `scripts/factory.mjs` when a runner is present.
-- [tracing-runs](../tracing-runs/SKILL.md) records the history of the run, so a failure can be traced in any harness.
-- [authoring-skills](../authoring-skills/SKILL.md) writes the skill when a gap's procedure passed its check, or when the same wall is hit twice.
+- [triaging-requests](../triaging-requests/SKILL.md) picks the chain, the tier and the exit test.
+- [scoping-tasks](../scoping-tasks/SKILL.md) and [planning-work](../planning-work/SKILL.md) supply scope and slices.
+- [implementing-changes](../implementing-changes/SKILL.md) runs a build slice.
+- [diagnosing-failures](../diagnosing-failures/SKILL.md) runs a bug slice.
+- [verifying-changes](../verifying-changes/SKILL.md), [verifying-ui](../verifying-ui/SKILL.md) and [verifying-claims](../verifying-claims/SKILL.md) supply the evidence.
+- [reviewing-code](../reviewing-code/SKILL.md) is the second opinion.
+- [auditing-code](../auditing-code/SKILL.md) is the audit station.
+- [writing-docs](../writing-docs/SKILL.md) runs a document slice.
+- [landing-changes](../landing-changes/SKILL.md) turns finished slices into one branch.
+- [ingesting-documents](../ingesting-documents/SKILL.md), [deriving-requirements](../deriving-requirements/SKILL.md), [facilitating-panels](../facilitating-panels/SKILL.md), [prototyping-ideas](../prototyping-ideas/SKILL.md) and [designing-architecture](../designing-architecture/SKILL.md) run the discovery work that needs an owner.
+- [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) keeps the pages the next session reads.
+- [authoring-skills](../authoring-skills/SKILL.md) turns a repeated gap into a skill.
