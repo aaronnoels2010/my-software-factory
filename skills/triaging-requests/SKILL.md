@@ -12,14 +12,15 @@ Track this checklist:
 
 ```text
 - [ ] 1. Memory recalled; deliverable named: an answer, an artefact or an act
-- [ ] 2. Chain, tier and outcome taken from the route table
-- [ ] 3. Unknowns split into assume and block
-- [ ] 4. Mode chosen: assisted or unattended
-- [ ] 5. Work started, or answer returned with evidence
-- [ ] 6. Durable facts remembered or corrected, large output stored
+- [ ] 2. Open todos listed; new todos added for multi-step work
+- [ ] 3. Chain, tier and outcome taken from the route table
+- [ ] 4. Unknowns split into assume and block
+- [ ] 5. Mode chosen: assisted or unattended
+- [ ] 6. Work started, or answer returned with evidence
+- [ ] 7. Durable facts remembered or corrected, large output stored, todos closed
 ```
 
-1. Read the request once. Recall durable memory first: the `recall` MCP tool, `~/.factory/memory/digest.md`, or `node scripts/memory.mjs recall`. Write one line: who gets what, and whether that is an answer, an artefact or an act. If you cannot name a deliverable, route to [scoping-tasks](../scoping-tasks/SKILL.md).
+1. Read the request once. Recall durable memory first: the `recall` MCP tool, `~/.factory/memory/digest.md`, or `node scripts/memory.mjs recall`. List open todos for the project folder with `todo_list` or `node scripts/todo.mjs list`. Write one line: who gets what, and whether that is an answer, an artefact or an act. If you cannot name a deliverable, route to [scoping-tasks](../scoping-tasks/SKILL.md).
 2. Match the request against [the route table](references/route-table.md). Match the person's words first, then the artefact. Take the row's chain, tier and outcome. When no row fits, compose the chain from the single-job skills in the order the deliverable needs, and record `Route: composed` with the reason. Do not stretch the nearest row over a job it does not cover.
 3. Split every unknown into two lists. Assume: naming, file placement, format inside a named standard, approach inside the plan. Block: scope growth, a protected path, a secret, money, an outward act above the level, a requirement with no owner.
 4. Read from the cheapest source that can carry the evidence: recalled memory, a `knowledge/` page, `MAP.md` or an index, a symbol search, one targeted file read, then an external source. For long command output, use `context_add` or `node scripts/context.mjs run -- <command>` (stores the full output and prints a bounded summary), or `add`, then search or show only the needed lines.
@@ -37,6 +38,7 @@ Track this checklist:
 - Use recalled memory to settle a known preference or fact before you assume it. A remembered fact is not a current instruction: confirm before an action that changes state.
 - After the request, `remember` each durable preference, decision or correction with its source; correct with `update`, remove with `forget`, and sync machines with `memory.mjs export`/`import`. Do not store secrets or temporary state.
 - Keep large tool output out of the context window. Store it with `context_add` or `context.mjs run -- <command>`, read a bounded result, and prune old entries with `context.mjs prune --older-than 30d` or `--max-bytes 10mb`.
+- For work with two or more steps, add a todo per step (`todo_add` or `todo.mjs add`) and move it with `todo_update` or `todo.mjs start`, `done` and `block`. List open todos at the start and leave none `pending` or `in_progress` in the final reply.
 - A missing capability goes into `knowledge/gaps.md` as one line. When it stops the deliverable, write a candidate skill at `runs/<id>/skills/<name>/`, use it, and let [authoring-skills](../authoring-skills/SKILL.md) promote it after it is proven.
 - A composed route used twice becomes a row. A row that fails its own check twice is a wrong row: fix the row, not the request.
 

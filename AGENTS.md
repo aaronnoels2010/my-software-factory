@@ -10,8 +10,8 @@ Install, harness setup, the knowledge server and the repo map:
 `node scripts/install.mjs` makes this one portable work environment on any
 computer and any harness: one canonical copy at `~/.factory/`, skills in every
 detected harness folder, a managed instruction block, the `factory-knowledge`
-MCP server registered, and persistent memory and context stores under
-`~/.factory/memory/` and `~/.factory/context/`.
+MCP server registered, and persistent memory, context and todo stores under
+`~/.factory/memory/`, `~/.factory/context/` and `~/.factory/todo/`.
 
 ## Start here
 
@@ -74,21 +74,29 @@ re-derive anything about this repo.
   `context.mjs run -- <command>`: it stores the full output, prints a bounded
   summary and keeps the command's exit code. Clean up old entries with
   `context.mjs prune --older-than 30d` or `--max-bytes 10mb`.
-- Both are MCP tools on `factory-knowledge` (`remember`, `recall`,
-  `context_add`, `context_search`, `context_get`), and both fall back to the
-  CLI when MCP is absent; management commands (`update`, `forget`, `digest`,
-  `export`, `import`, `run`, `prune`) are CLI-only.
+- Open work lives in the todo store, scoped to the project folder: `todo_add`,
+  `todo_list`, `todo_update` and `todo_remove`, or `node scripts/todo.mjs`
+  (`add`, `list`, `update`, `start`, `done`, `block`, `remove`, `clear`). Add a
+  todo for each slice of multi-step work, mark it `in_progress` before starting,
+  and mark it `completed` or `blocked` with a note. Session priming injects open
+  todos where hooks are supported.
+- All three stores are MCP tools on `factory-knowledge` (`remember`, `recall`,
+  `context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`,
+  `todo_update`, `todo_remove`), and all fall back to the CLI when MCP is
+  absent; management commands (`update`, `forget`, `digest`, `export`, `import`,
+  `run`, `prune`, `start`, `done`, `block`, `clear`) are CLI-only.
 - Check the installed copy, harness folders, instruction blocks, MCP configs,
   memory priming, knowledge hashes and stores with
   `node ~/.factory/scripts/doctor.mjs` (or `node scripts/doctor.mjs` in a
   clone). `--fix` re-applies the install when config drift is found.
-- The installer adds a SessionStart digest hook (`memory-prime.mjs`) for
-  Claude Code, Codex and Gemini and registers the digest in OpenCode's
-  `instructions`; trust the Codex hook once with `/hooks`.
+- The installer adds a SessionStart priming hook (`memory-prime.mjs`) for
+  Claude Code, Codex and Gemini that prints the digest and open project todos,
+  and registers the digest in OpenCode's `instructions`; trust the Codex hook
+  once with `/hooks`.
 - Update an installed copy with `node ~/.factory/scripts/install.mjs --update`:
-  it snapshots `memory/` and `context/`, runs `git pull --ff-only` in the
-  source checkout, reinstalls and runs the doctor.
-- Never store secrets in memory, context or knowledge files.
+  it snapshots `memory/`, `context/` and `todo/`, runs `git pull --ff-only` in
+  the source checkout, reinstalls and runs the doctor.
+- Never store secrets in memory, context, todo or knowledge files.
 
 ## Evals
 

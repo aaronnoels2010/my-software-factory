@@ -12,10 +12,10 @@ import crypto from "node:crypto";
 import readline from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { remember, recall, addContext, searchContext, getContext, MEMORY_KINDS, MEMORY_SCOPES } from "./workspace-store.mjs";
+import { remember, recall, addContext, searchContext, getContext, addTodo, listTodos, updateTodo, removeTodo, MEMORY_KINDS, MEMORY_SCOPES, TODO_STATUSES } from "./workspace-store.mjs";
 
 const SERVER_NAME = "factory-knowledge";
-const SERVER_VERSION = "1.2.0";
+const SERVER_VERSION = "1.3.0";
 const SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const GATES = ["plan", "protection", "evidence", "second-opinion", "report"];
 const SCOPES = ["all", "modules", "decisions", "skills", "runs", "facets"];
@@ -1190,6 +1190,61 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "todo_add",
+    description:
+      "Add one todo item for the current project. Todos persist across sessions and agents, so a later session can pick up unfinished work.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", minLength: 1 },
+        note: { type: "string" },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "todo_list",
+    description:
+      "List todos for the current project. Defaults to open items (pending, in_progress, blocked), ordered in_progress first. Use status all for history.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["open", "all", ...TODO_STATUSES] },
+        allProjects: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "todo_update",
+    description:
+      "Update a todo item's status, title or note. Move it to in_progress before working, done or blocked when it changes, and keep the status current as you execute.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+        title: { type: "string", minLength: 1 },
+        status: { type: "string", enum: TODO_STATUSES },
+        note: { type: "string" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "todo_remove",
+    description: "Remove one todo item by id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asObject(value, name) {
@@ -1327,6 +1382,52 @@ function toolContextGet(input) {
   return fromStore(() => getContext({ id, offset, lines }, { env: process.env }));
 }
 
+function toolTodoAdd(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["title", "note"]);
+  const title = requireString(args.title, "title", 1);
+  if (args.note !== undefined && typeof args.note !== "string") {
+    throw new RpcError(-32602, '"note" must be a string');
+  }
+  return fromStore(() => addTodo({ title, note: args.note }, { env: process.env }));
+}
+
+function toolTodoList(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["status", "allProjects"]);
+  const status = args.status === undefined ? "open" : args.status;
+  if (!["open", "all", ...TODO_STATUSES].includes(status)) {
+    throw new RpcError(-32602, `"status" must be one of open, all, ${TODO_STATUSES.join(", ")}`);
+  }
+  if (args.allProjects !== undefined && typeof args.allProjects !== "boolean") {
+    throw new RpcError(-32602, '"allProjects" must be a boolean');
+  }
+  return fromStore(() => listTodos({ status, allProjects: args.allProjects }, { env: process.env }));
+}
+
+function toolTodoUpdate(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["id", "title", "status", "note"]);
+  const id = requireString(args.id, "id", 1);
+  if (args.title !== undefined && (typeof args.title !== "string" || args.title.trim().length === 0)) {
+    throw new RpcError(-32602, '"title" must be a non-empty string');
+  }
+  if (args.status !== undefined && !TODO_STATUSES.includes(args.status)) {
+    throw new RpcError(-32602, `"status" must be one of ${TODO_STATUSES.join(", ")}`);
+  }
+  if (args.note !== undefined && typeof args.note !== "string") {
+    throw new RpcError(-32602, '"note" must be a string');
+  }
+  return fromStore(() => updateTodo({ id, title: args.title, status: args.status, note: args.note }, { env: process.env }));
+}
+
+function toolTodoRemove(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["id"]);
+  const id = requireString(args.id, "id", 1);
+  return fromStore(() => removeTodo({ id }, { env: process.env }));
+}
+
 function callTool(name, input = {}) {
   const args = asObject(input, "arguments");
   if (name === "map") return toolMap(args);
@@ -1336,6 +1437,10 @@ function callTool(name, input = {}) {
   if (name === "context_add") return toolContextAdd(args);
   if (name === "context_search") return toolContextSearch(args);
   if (name === "context_get") return toolContextGet(args);
+  if (name === "todo_add") return toolTodoAdd(args);
+  if (name === "todo_list") return toolTodoList(args);
+  if (name === "todo_update") return toolTodoUpdate(args);
+  if (name === "todo_remove") return toolTodoRemove(args);
   throw new RpcError(-32601, `unknown tool: ${name}`);
 }
 
@@ -1405,7 +1510,7 @@ function handle(message) {
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
       instructions:
-        "Use factory-knowledge map to orient and search to find where a behavior lives. Use recall and remember for durable memory across sessions, and context_add, context_search and context_get to keep long text out of the context window. Markdown in knowledge/ is the truth for repo knowledge.",
+        "Use factory-knowledge map to orient and search to find where a behavior lives. Use recall and remember for durable memory across sessions, context_add, context_search and context_get to keep long text out of the context window, and todo_add, todo_list, todo_update and todo_remove to track, execute and finish work for this project across sessions. Markdown in knowledge/ is the truth for repo knowledge.",
     });
   }
   if (method === "ping") return reply(id, {});
@@ -1514,7 +1619,7 @@ async function runCheck() {
   must(replies[0].result?.serverInfo?.name === SERVER_NAME, "protocol: initialize failed");
   const names = (replies[1].result?.tools || []).map((t) => t.name).sort();
   must(
-    names.join(",") === "context_add,context_get,context_search,map,recall,remember,search",
+    names.join(",") === "context_add,context_get,context_search,map,recall,remember,search,todo_add,todo_list,todo_remove,todo_update",
     `protocol: tools/list returned ${names.join(",") || "0 tools"}`
   );
 
@@ -1713,10 +1818,12 @@ async function runCheck() {
 
   const savedMemoryDir = process.env.FACTORY_MEMORY_DIR;
   const savedContextDir = process.env.FACTORY_CONTEXT_DIR;
+  const savedTodoDir = process.env.FACTORY_TODO_DIR;
   const storeTemp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-store-"));
   try {
     process.env.FACTORY_MEMORY_DIR = path.join(storeTemp, "memory");
     process.env.FACTORY_CONTEXT_DIR = path.join(storeTemp, "context");
+    process.env.FACTORY_TODO_DIR = path.join(storeTemp, "todo");
     const stored = callTool("remember", { text: "User wants checks before done", kind: "preference", tags: ["quality"] });
     must(/^m-/.test(stored.id) && stored.duplicate === false, "store: remember must return a new id");
     const again = callTool("remember", { text: "User wants checks before done" });
@@ -1744,11 +1851,29 @@ async function runCheck() {
     expectCode(() => callTool("context_add", { text: "   " }), -32602, "errors: empty context text");
     expectCode(() => callTool("context_search", { query: "" }), -32602, "errors: empty context query");
     expectCode(() => callTool("context_get", { id: "../memory" }), -32602, "errors: path-like context id");
+
+    const todo = callTool("todo_add", { title: "Track this task", note: "finish checks" });
+    must(/^t-/.test(todo.id) && todo.status === "pending", "todo: add must create a pending todo");
+    const todoStarted = callTool("todo_update", { id: todo.id, status: "in_progress" });
+    must(todoStarted.status === "in_progress", `todo: update returned ${todoStarted.status}`);
+    const todoList = callTool("todo_list", {});
+    must(todoList.todos.length === 1 && todoList.todos[0].id === todo.id, "todo: list must show the open todo");
+    const todoDone = callTool("todo_update", { id: todo.id, status: "completed" });
+    must(todoDone.status === "completed" && typeof todoDone.completedAt === "string", "todo: complete must set completedAt");
+    must(callTool("todo_list", {}).todos.length === 0, "todo: default list must hide completed todos");
+    must(callTool("todo_list", { status: "all" }).todos.length === 1, "todo: status all must keep completed todos");
+    const todoRemoved = callTool("todo_remove", { id: todo.id });
+    must(todoRemoved.removed === todo.id, "todo: remove must delete the todo");
+    expectCode(() => callTool("todo_add", { title: "" }), -32602, "errors: empty todo title");
+    expectCode(() => callTool("todo_update", { id: "t-missing", status: "completed" }), -32602, "errors: unknown todo id");
+    expectCode(() => callTool("todo_update", { id: todo.id, status: "nope" }), -32602, "errors: bad todo status");
   } finally {
     if (savedMemoryDir === undefined) delete process.env.FACTORY_MEMORY_DIR;
     else process.env.FACTORY_MEMORY_DIR = savedMemoryDir;
     if (savedContextDir === undefined) delete process.env.FACTORY_CONTEXT_DIR;
     else process.env.FACTORY_CONTEXT_DIR = savedContextDir;
+    if (savedTodoDir === undefined) delete process.env.FACTORY_TODO_DIR;
+    else process.env.FACTORY_TODO_DIR = savedTodoDir;
     fs.rmSync(storeTemp, { recursive: true, force: true });
   }
 
@@ -1882,7 +2007,7 @@ async function runCheck() {
   }
 
   console.log(
-    `check-knowledge-mcp: ok - 7 tools, ${map.skills.length} skills, ${map.modules.length} modules, ${map.stale.length} stale entry(ies); temp folder used for the hash oracle`
+    `check-knowledge-mcp: ok - 11 tools, ${map.skills.length} skills, ${map.modules.length} modules, ${map.stale.length} stale entry(ies); temp folder used for the hash oracle`
   );
 }
 

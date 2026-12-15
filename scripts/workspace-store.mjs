@@ -7,11 +7,14 @@ import crypto from "node:crypto";
 
 export const MEMORY_KINDS = ["fact", "preference", "decision", "learning", "note"];
 export const MEMORY_SCOPES = ["global", "project"];
+export const TODO_STATUSES = ["pending", "in_progress", "blocked", "completed"];
 const STOP_WORDS = new Set(
   "a an and are as at be by do does did for from has have had how in is it its of on or that the this to was were what when where which who why with".split(" ")
 );
 const MAX_MEMORY_CHARS = 4000;
 const MAX_CONTEXT_BYTES = 5 * 1024 * 1024;
+const MAX_TODO_TITLE_CHARS = 300;
+const MAX_TODO_NOTE_CHARS = 2000;
 
 export function factoryHome(env = process.env) {
   return env.FACTORY_HOME ? path.resolve(env.FACTORY_HOME) : path.join(os.homedir(), ".factory");
@@ -21,6 +24,9 @@ export function memoryDir(env = process.env) {
 }
 export function contextDir(env = process.env) {
   return env.FACTORY_CONTEXT_DIR ? path.resolve(env.FACTORY_CONTEXT_DIR) : path.join(factoryHome(env), "context");
+}
+export function todoDir(env = process.env) {
+  return env.FACTORY_TODO_DIR ? path.resolve(env.FACTORY_TODO_DIR) : path.join(factoryHome(env), "todo");
 }
 
 function tokenize(text) {
@@ -514,4 +520,148 @@ export function pruneContext(input = {}, opts = {}) {
 
 export function readMemoryRaw(env = process.env) {
   return readMemoryFile(env);
+}
+
+// -------------------------------------------------------------------- todo --
+
+function todoPath(env) {
+  return path.join(todoDir(env), "todos.jsonl");
+}
+function readTodoFile(env) {
+  const file = todoPath(env);
+  if (!fs.existsSync(file)) return [];
+  const entries = [];
+  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (entry && typeof entry.id === "string" && typeof entry.title === "string" && TODO_STATUSES.includes(entry.status)) {
+        entries.push(entry);
+      }
+    } catch {
+      // Skip a corrupt line; the rest of the list stays readable.
+    }
+  }
+  return entries;
+}
+function writeTodoFile(env, entries) {
+  fs.mkdirSync(todoDir(env), { recursive: true });
+  const file = todoPath(env);
+  const tmp = file + ".tmp-" + process.pid;
+  fs.writeFileSync(tmp, entries.map((entry) => JSON.stringify(entry)).join("\n") + (entries.length ? "\n" : ""));
+  fs.renameSync(tmp, file);
+}
+function todoTitle(value) {
+  const title = typeof value === "string" ? value.trim() : "";
+  if (!title) throw new Error('"title" must be a non-empty string');
+  if (title.length > MAX_TODO_TITLE_CHARS) throw new Error(`"title" is ${title.length} chars, max ${MAX_TODO_TITLE_CHARS}`);
+  return title;
+}
+function todoNote(value) {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") throw new Error('"note" must be a string');
+  const note = value.trim();
+  if (note.length > MAX_TODO_NOTE_CHARS) throw new Error(`"note" is ${note.length} chars, max ${MAX_TODO_NOTE_CHARS}`);
+  return note;
+}
+function todoProject(opts, input) {
+  return path.resolve(opts.project || input.project || process.cwd());
+}
+
+export function addTodo(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const title = todoTitle(input.title);
+  const status = input.status || "pending";
+  if (!TODO_STATUSES.includes(status)) throw new Error(`"status" must be one of ${TODO_STATUSES.join(", ")}`);
+  const note = todoNote(input.note);
+  const project = todoProject(opts, input);
+  const entries = readTodoFile(env);
+  let id;
+  do {
+    id = "t-" + crypto.randomBytes(4).toString("hex");
+  } while (entries.some((entry) => entry.id === id));
+  const now = new Date().toISOString();
+  const entry = {
+    id,
+    title,
+    status,
+    project,
+    ...(note ? { note } : {}),
+    createdAt: now,
+    updatedAt: now,
+    ...(status === "completed" ? { completedAt: now } : {}),
+  };
+  entries.push(entry);
+  writeTodoFile(env, entries);
+  return entry;
+}
+
+export function listTodos(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const status = input.status === undefined ? "open" : input.status;
+  const allowed = ["open", "all", ...TODO_STATUSES];
+  if (!allowed.includes(status)) throw new Error(`"status" must be one of ${allowed.join(", ")}`);
+  const allProjects = Boolean(input.allProjects === undefined ? input.all : input.allProjects);
+  const project = todoProject(opts, input);
+  const order = { in_progress: 0, pending: 1, blocked: 2, completed: 3 };
+  const todos = readTodoFile(env)
+    .filter((entry) => {
+      if (!allProjects && entry.project !== project) return false;
+      if (status === "open") return entry.status !== "completed";
+      if (status === "all") return true;
+      return entry.status === status;
+    })
+    .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || String(a.createdAt).localeCompare(String(b.createdAt)) || a.id.localeCompare(b.id));
+  return { project, total: todos.length, todos };
+}
+
+export function updateTodo(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const id = typeof input.id === "string" ? input.id.trim() : "";
+  if (!id) throw new Error('"id" is required');
+  const entries = readTodoFile(env);
+  const idx = entries.findIndex((entry) => entry.id === id);
+  if (idx < 0) throw new Error(`todo not found: ${id}`);
+  if (!["title", "status", "note"].some((field) => input[field] !== undefined)) throw new Error("no fields to update");
+  const cur = entries[idx];
+  const next = { ...cur };
+  if (input.title !== undefined) next.title = todoTitle(input.title);
+  if (input.status !== undefined) {
+    if (!TODO_STATUSES.includes(input.status)) throw new Error(`"status" must be one of ${TODO_STATUSES.join(", ")}`);
+    next.status = input.status;
+  }
+  if (input.note !== undefined) {
+    const note = todoNote(input.note);
+    if (note) next.note = note;
+    else delete next.note;
+  }
+  const now = new Date().toISOString();
+  next.updatedAt = now;
+  if (next.status === "completed" && cur.status !== "completed") next.completedAt = now;
+  if (next.status !== "completed") delete next.completedAt;
+  entries[idx] = next;
+  writeTodoFile(env, entries);
+  return next;
+}
+
+export function removeTodo(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const id = typeof input === "string" ? input : input.id;
+  if (typeof id !== "string" || !id.trim()) throw new Error('"id" is required');
+  const entries = readTodoFile(env);
+  const next = entries.filter((entry) => entry.id !== id);
+  if (next.length === entries.length) throw new Error(`todo not found: ${id}`);
+  writeTodoFile(env, next);
+  return { removed: id, remaining: next.length };
+}
+
+export function clearTodos(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const allProjects = Boolean(input.allProjects);
+  const project = todoProject(opts, input);
+  const entries = readTodoFile(env);
+  const remaining = entries.filter((entry) => !(entry.status === "completed" && (allProjects || entry.project === project)));
+  const removed = entries.length - remaining.length;
+  if (removed > 0) writeTodoFile(env, remaining);
+  return { removed, remaining: remaining.length };
 }

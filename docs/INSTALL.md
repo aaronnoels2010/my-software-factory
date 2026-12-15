@@ -19,15 +19,16 @@ It needs no shell, no git and no dependency. It:
    file, so the harness finds the skills, the MCP server and the CLI fallbacks.
 4. Registers the `factory-knowledge` MCP server with the client CLI where one
    exists, or merges it into the client config file.
-5. Adds memory priming for detected harnesses: a SessionStart hook runs
-   `memory-prime.mjs` for Claude Code, Codex and Gemini, and OpenCode gets the
-   digest path in its `instructions`. The hook prints the global digest as
-   `additionalContext`; Codex requires trusting the hook once with `/hooks`.
+5. Adds session priming for detected harnesses: a SessionStart hook runs
+   `memory-prime.mjs` (global digest plus open project todos) for Claude Code,
+   Codex and Gemini, and OpenCode gets the digest path in its `instructions`.
+   The hook prints the digest and open todos as `additionalContext`; Codex
+   requires trusting the hook once with `/hooks`.
 6. Writes `~/.factory/install-manifest.json` for `--uninstall`.
 
 Reinstall is safe: it replaces `scripts/`, `skills/` and `knowledge/` and
-removes skills the new version no longer ships. It keeps `memory/` and
-`context/`.
+removes skills the new version no longer ships. It keeps `memory/`,
+`context/` and `todo/`.
 
 | Flag | Effect |
 | --- | --- |
@@ -36,8 +37,8 @@ removes skills the new version no longer ships. It keeps `memory/` and
 | `--link` | Symlink skill folders instead of copying them. |
 | `--skip-mcp` | Do not register the MCP server. |
 | `--skip-verify` | Do not run `check-skills.mjs` after install. |
-| `--uninstall` | Remove placements, managed instruction blocks, MCP entries and priming hooks; keep `memory/` and `context/`. |
-| `--update` | Snapshot `memory/` and `context/` into `~/.factory/backups/`, run `git pull --ff-only` in the source checkout when present, reinstall and run the doctor. |
+| `--uninstall` | Remove placements, managed instruction blocks, MCP entries and priming hooks; keep `memory/`, `context/` and `todo/`. |
+| `--update` | Snapshot `memory/`, `context/` and `todo/` into `~/.factory/backups/`, run `git pull --ff-only` in the source checkout when present, reinstall and run the doctor. |
 | `--dry-run` | Print the plan and write nothing. |
 | `--check` | Run the installer self-test fixtures. |
 
@@ -72,16 +73,17 @@ node ~/.factory/scripts/doctor.mjs
 
 It checks Node 24+, the canonical copy and manifest, every skill placement,
 the managed instruction blocks, the MCP config entries, memory priming hooks,
-stale knowledge hashes and whether the memory and context folders are
+stale knowledge hashes and whether the memory, context and todo folders are
 writable. It exits 1 on a failure. `--json` prints the structured checks and
 `--home DIR` checks another home folder. `--fix` re-applies the install to
 restore placements, instruction blocks, MCP entries and priming hooks after
 drift, then re-checks. `--check` runs its own fixture self-test.
 
-## Persistent memory and context
+## Persistent memory, context and todos
 
 Memory holds durable facts across sessions and agents. Context holds long text
-outside the context window: command output, logs, documents.
+outside the context window: command output, logs, documents. Todos hold open
+work for the project folder, so a new session or agent resumes the same list.
 
 ```bash
 node ~/.factory/scripts/memory.mjs remember "User prefers short replies" --kind preference --scope global
@@ -98,6 +100,14 @@ node ~/.factory/scripts/context.mjs show <id>
 node ~/.factory/scripts/context.mjs run --label tests -- npm test
 node ~/.factory/scripts/context.mjs prune --older-than 30d
 node ~/.factory/scripts/context.mjs prune --max-bytes 10mb
+
+node ~/.factory/scripts/todo.mjs add "Run the release checks" --note "owner: sam"
+node ~/.factory/scripts/todo.mjs list
+node ~/.factory/scripts/todo.mjs start <id>
+node ~/.factory/scripts/todo.mjs done <id>
+node ~/.factory/scripts/todo.mjs block <id> --note "waiting on credentials"
+node ~/.factory/scripts/todo.mjs remove <id>
+node ~/.factory/scripts/todo.mjs clear
 ```
 
 `remember`, `update`, `forget` and `import` refresh the global digest at
@@ -107,16 +117,23 @@ Harnesses read that file before opening the full store. `export` prints JSONL;
 combined stdout/stderr, prints a bounded preview and exits with the command's
 code. `context prune` removes entries older than a number of days or keeps the
 newest entries within a byte budget (`b`, `kb`, `mb`, `gb` suffixes accepted).
-The installer primes sessions with the digest: Claude Code, Codex and Gemini
-run `node <factory>/scripts/memory-prime.mjs` as a SessionStart hook, and
-OpenCode loads `digest.md` through its `instructions`. Run
+Todos are JSONL at `~/.factory/todo/todos.jsonl`. A todo id is `t-` plus 8
+hash characters; status is `pending`, `in_progress`, `blocked` or `completed`.
+`todo list` shows open todos for the current project folder; `start`, `done`
+and `block` move one todo, and `clear` removes completed todos. The installer
+primes sessions with the digest and open project todos: Claude Code, Codex and
+Gemini run `node <factory>/scripts/memory-prime.mjs` as a SessionStart hook,
+and OpenCode loads `digest.md` through its `instructions` (its MCP tools cover
+todos). Run
 `node <factory>/scripts/doctor.mjs --fix` if a config loses the hook.
 
 The `factory-knowledge` MCP server exposes `remember`, `recall`,
-`context_add`, `context_search` and `context_get`. With no MCP, the CLI is the
-fallback; management commands (`update`, `forget`, `digest`, `export`,
-`import`, `run`, `prune`) are CLI-only. `FACTORY_HOME`, `FACTORY_MEMORY_DIR` and
-`FACTORY_CONTEXT_DIR` override the default paths. Never store secrets.
+`context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`,
+`todo_update` and `todo_remove`. With no MCP, the CLI is the fallback;
+management commands (`update`, `forget`, `digest`, `export`, `import`, `run`,
+`prune`, `start`, `done`, `block`, `clear`) are CLI-only. `FACTORY_HOME`,
+`FACTORY_MEMORY_DIR`, `FACTORY_CONTEXT_DIR` and `FACTORY_TODO_DIR` override the
+default paths. Never store secrets.
 
 ## Quality evals
 
@@ -162,7 +179,8 @@ Do not edit a skill inside a harness folder. Edit it in the clone.
 ## Knowledge server
 
 The server answers `map`, `search`, `remember`, `recall`, `context_add`,
-`context_search` and `context_get`. It needs no dependency.
+`context_search`, `context_get`, `todo_add`, `todo_list`, `todo_update` and
+`todo_remove`. It needs no dependency.
 
 ```bash
 node scripts/knowledge-mcp.mjs --check

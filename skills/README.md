@@ -10,7 +10,7 @@ https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices
 
 ```text
 knowledge/     workspace memory, see the section below
-scripts/       check-skills.mjs, check-report.mjs, report-schema.json, skill-eval.mjs, agents.mjs, tiers.json, install.mjs, doctor.mjs, memory-prime.mjs, link-skills.sh, knowledge-mcp.mjs, workspace-store.mjs, memory.mjs, context.mjs, repo-map-scan.mjs
+scripts/       check-skills.mjs, check-report.mjs, report-schema.json, skill-eval.mjs, agents.mjs, tiers.json, install.mjs, doctor.mjs, memory-prime.mjs, link-skills.sh, knowledge-mcp.mjs, workspace-store.mjs, memory.mjs, context.mjs, todo.mjs, repo-map-scan.mjs
 skills/        one folder per skill
 ```
 

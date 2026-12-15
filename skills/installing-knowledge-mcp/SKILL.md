@@ -7,9 +7,10 @@ description: Installs and uses the factory knowledge MCP server, with one global
 
 The server is one Node 24 file, `scripts/knowledge-mcp.mjs`. It answers `map`
 and `search` over `knowledge/`, `skills/` and `runs/` in the current repo, and
-`remember`, `recall`, `context_add`, `context_search` and `context_get` against
-the local memory and context store. Markdown stays the truth for repo
-knowledge. Memory and context stay under `~/.factory/`.
+`remember`, `recall`, `context_add`, `context_search`, `context_get`, `todo_add`,
+`todo_list`, `todo_update` and `todo_remove` against the local stores. Markdown
+stays the truth for repo knowledge. Memory, context and todos stay under
+`~/.factory/`.
 
 Track this checklist:
 
@@ -118,19 +119,24 @@ this entry directly. For another client, use its own add command or config file 
 - A `stale` or `missing` verdict means fall back to code, then correct the page.
 - The server never writes repo knowledge. Do not wait for it to update a page.
 - `remember` and `recall` keep durable facts across sessions; `context_add`,
-  `context_search` and `context_get` keep long text out of the context window.
-  When the MCP tools are missing, use the shell fallbacks `node <factory>/scripts/memory.mjs`
-  and `node <factory>/scripts/context.mjs`.
+  `context_search` and `context_get` keep long text out of the context window;
+  `todo_add`, `todo_list`, `todo_update` and `todo_remove` track open work for
+  the project folder. When the MCP tools are missing, use the shell fallbacks
+  `node <factory>/scripts/memory.mjs`, `node <factory>/scripts/context.mjs` and
+  `node <factory>/scripts/todo.mjs`.
 - The CLI also manages the stores: `memory.mjs update <id>`, `forget <id>`,
   `digest`, `export` and `import --file`; `context.mjs run -- <command>` stores
   full command output and `context.mjs prune --older-than 30d` or
-  `--max-bytes 10mb` trims it. The global memory digest lives at
+  `--max-bytes 10mb` trims it; `todo.mjs start`, `done`, `block`, `remove` and
+  `clear` move or delete todos. The global memory digest lives at
   `<factory>/memory/digest.md` and refreshes on every memory change. The
-  installer primes sessions with it: SessionStart hooks for Claude Code, Codex
-  and Gemini call `scripts/memory-prime.mjs`, and OpenCode loads the digest
-  through its `instructions`. If the digest is not in context, run
+  installer primes sessions with the digest and open project todos:
+  SessionStart hooks for Claude Code, Codex and Gemini call
+  `scripts/memory-prime.mjs`, and OpenCode loads the digest through its
+  `instructions` (its MCP tools cover todos). If the digest or todos are not
+  in context, run
   `node <factory>/scripts/doctor.mjs --fix` or read the digest file directly.
-- Never store secrets in memory, context or knowledge files.
+- Never store secrets in memory, context, todo or knowledge files.
 
 ## 5. Failures
 
@@ -143,7 +149,7 @@ this entry directly. For another client, use its own add command or config file 
 | `--check` fails on Node | Node is older than 24 | Install Node 24 |
 | OpenCode list shows nothing | No session in this folder has used the server yet | Start a session and call `map` |
 | Tools appear, then stop | The script path moved | Update the absolute path |
-| Digest not injected at session start | Priming hook missing or untrusted, or the harness does not support hooks | Run `doctor.mjs --fix`; on Codex trust the hook with `/hooks`; otherwise read `<factory>/memory/digest.md` |
+| Digest or open todos not injected at session start | Priming hook missing or untrusted, or the harness does not support hooks | Run `doctor.mjs --fix`; on Codex trust the hook with `/hooks`; otherwise read `<factory>/memory/digest.md` and `<factory>/scripts/todo.mjs list` |
 
 A valid project can have zero skills, zero runs, or no search hits. Empty
 results alone do not indicate a failure.
@@ -151,7 +157,7 @@ results alone do not indicate a failure.
 ## Rules
 
 - One script copy serves every project. The project supplies the folder.
-- Markdown is the truth for repo knowledge; memory and context are local files.
+- Markdown is the truth for repo knowledge; memory, context and todos are local files.
 - Never edit the server to fit one repo. Change the page or the config.
 
 ## Related

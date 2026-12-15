@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { memoryDir, contextDir } from "./workspace-store.mjs";
+import { memoryDir, contextDir, todoDir } from "./workspace-store.mjs";
 import { runInstall } from "./install.mjs";
 
 const BOOTSTRAP_START = "<!-- factory:start -->";
@@ -173,6 +173,7 @@ export function runDoctor(opts = {}) {
   const storeResults = [
     ["memory", memoryDir(env)],
     ["context", contextDir(env)],
+    ["todo", todoDir(env)],
   ].map(([label, dir]) => {
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -217,9 +218,10 @@ function runCheck() {
     for (const dir of [".claude", ".cursor", ".codex", ".config/opencode"]) fs.mkdirSync(path.join(home, dir), { recursive: true });
     fs.writeFileSync(path.join(home, ".claude", "CLAUDE.md"), "# User rules\n");
     runInstall({ home, noCli: true, skipVerify: true });
-    const cleanEnv = { ...process.env, FACTORY_MEMORY_DIR: undefined, FACTORY_CONTEXT_DIR: undefined };
+    const cleanEnv = { ...process.env, FACTORY_MEMORY_DIR: undefined, FACTORY_CONTEXT_DIR: undefined, FACTORY_TODO_DIR: undefined };
     delete cleanEnv.FACTORY_MEMORY_DIR;
     delete cleanEnv.FACTORY_CONTEXT_DIR;
+    delete cleanEnv.FACTORY_TODO_DIR;
     const base = runDoctor({ home, env: cleanEnv });
     check("doctor passes on a fresh install", base.ok === true && base.failed.length === 0, JSON.stringify(base.checks));
 

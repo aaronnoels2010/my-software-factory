@@ -21,7 +21,8 @@ Track this checklist:
 - [ ] 3. Slices have disjoint writer paths
 - [ ] 4. Exit test run by you, with its exit code
 - [ ] 5. Second opinion from a different model, when the chain has review
-- [ ] 6. Outcome reported; new route or gap recorded
+- [ ] 6. Every slice tracked as a todo, updated and closed or blocked
+- [ ] 7. Outcome reported; new route or gap recorded
 ```
 
 ## Modes
@@ -35,6 +36,22 @@ Assisted mode does not write a `runs/` folder. A one-line change needs no brief,
 no plan and no review subagent. Unattended mode writes one file from
 [the run record](references/run-record.md). Nothing checks it but you, so
 keep it short and true.
+
+## Todo tracking
+
+Open work lives in the harness todo store, so a new session, agent or model
+resumes the same list. Use `todo_add`, `todo_list`, `todo_update` and
+`todo_remove` on the factory-knowledge MCP server, or
+`node <factory>/scripts/todo.mjs` (`add`, `list`, `update`, `start`, `done`,
+`block`, `remove`, `clear`).
+
+- At the start, list open todos for the project folder and continue an existing
+  todo before creating a near duplicate.
+- Create one todo per slice or step of the plan. A one-step answer needs none.
+- Set it `in_progress` before starting, `blocked` with a note when stopped, and
+  `completed` only after its exit test passes.
+- Todos are scoped to the project folder. Do not change another project's
+  todos unless the request names it.
 
 ## Model selection
 
@@ -104,7 +121,9 @@ level, or a third failed check.
    `ship` or `ship with notes`. A `block` verdict means not done.
 4. One docs-impact line: the documents you updated, or `none` and why.
 5. Anything you did not run is listed as `Not verified`.
-6. The reply ends with the result envelope, and
+6. Every todo for this job is `completed` or `blocked`; no work is left
+   `pending` or `in_progress`.
+7. The reply ends with the result envelope, and
    `node <factory>/scripts/check-report.mjs` passes on it.
 
 A decision that needs an owner (requirements, architecture, prototype pick)
