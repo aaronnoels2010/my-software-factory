@@ -10,9 +10,52 @@ https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices
 
 ```text
 knowledge/     workspace memory, see the section below
-scripts/       check-skills.mjs, check-report.mjs, report-schema.json, agents.mjs, tiers.json, install.mjs, link-skills.sh, knowledge-mcp.mjs, repo-map-scan.mjs
+scripts/       check-skills.mjs, check-report.mjs, report-schema.json, agents.mjs, tiers.json, install.mjs, link-skills.sh, knowledge-mcp.mjs, workspace-store.mjs, memory.mjs, context.mjs, repo-map-scan.mjs
 skills/        one folder per skill
 ```
+
+## Catalogue
+
+**General work** — usable in any project:
+
+| Skill | Job |
+| --- | --- |
+| [analyzing-data](analyzing-data/SKILL.md) | Turn a dataset into a verified answer, summary or chart |
+| [writing-communication](writing-communication/SKILL.md) | Write or rewrite emails, updates, announcements and summaries |
+| [running-meetings](running-meetings/SKILL.md) | Prepare agendas and record decisions and action items |
+| [managing-projects](managing-projects/SKILL.md) | Track goals, milestones, risks and next actions |
+| [writing-docs](writing-docs/SKILL.md) | Write documents against a named standard |
+| [verifying-claims](verifying-claims/SKILL.md) | Prove prose against its sources |
+| [researching-sources](researching-sources/SKILL.md) | Answer from outside libraries, versions or standards |
+| [ingesting-documents](ingesting-documents/SKILL.md) | Extract readable content from PDF, Word, Excel, PowerPoint |
+| [deriving-requirements](deriving-requirements/SKILL.md) | Turn evidence into traceable requirements |
+| [scoping-tasks](scoping-tasks/SKILL.md) | Turn a vague request into an in-scope boundary and exit test |
+| [planning-work](planning-work/SKILL.md) | Split work into parallel slices |
+| [facilitating-panels](facilitating-panels/SKILL.md) | Challenge an idea from several perspectives |
+| [prototyping-ideas](prototyping-ideas/SKILL.md) | Test an uncertain idea with a bounded experiment |
+| [designing-architecture](designing-architecture/SKILL.md) | Compare architecture options and trade-offs |
+| [triaging-requests](triaging-requests/SKILL.md) | Classify a request and choose its skill chain |
+
+**Specialised work** — software, repositories and the factory itself:
+
+| Skill | Job |
+| --- | --- |
+| [adopting-repos](adopting-repos/SKILL.md) | Read a new repository and record its conventions |
+| [exploring-codebase](exploring-codebase/SKILL.md) | Find where behavior lives |
+| [navigating-repos](navigating-repos/SKILL.md) | Query a repo map |
+| [mapping-repos](mapping-repos/SKILL.md) | Build or refresh a repo map |
+| [reading-history](reading-history/SKILL.md) | Answer why code is the way it is |
+| [diagnosing-failures](diagnosing-failures/SKILL.md) | Find the cause of a failure |
+| [implementing-changes](implementing-changes/SKILL.md) | Change code along an existing pattern |
+| [verifying-changes](verifying-changes/SKILL.md) | Prove a code change works |
+| [verifying-ui](verifying-ui/SKILL.md) | Prove a page, route or component works |
+| [reviewing-code](reviewing-code/SKILL.md) | Review a diff for findings |
+| [auditing-code](auditing-code/SKILL.md) | Audit a repository for risk |
+| [landing-changes](landing-changes/SKILL.md) | Turn parallel slices into one branch |
+| [orchestrating-factory](orchestrating-factory/SKILL.md) | Run a brief through slices unattended |
+| [maintaining-workspace-knowledge](maintaining-workspace-knowledge/SKILL.md) | Keep workspace knowledge current |
+| [authoring-skills](authoring-skills/SKILL.md) | Turn a proven procedure into a skill |
+| [installing-knowledge-mcp](installing-knowledge-mcp/SKILL.md) | Install and check the knowledge MCP server |
 
 Folders that start with `_` are templates and are never linked.
 

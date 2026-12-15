@@ -1,13 +1,15 @@
 ---
 name: installing-knowledge-mcp
-description: Installs and uses the factory knowledge MCP server, with one global config per client, the map and search calls, the self check and the failure cases. Use when a new harness, computer or session needs the server, or when its tools are missing.
+description: Installs and uses the factory knowledge MCP server, with one global config per client, the map, search, memory and context calls, the self check and the failure cases. Use when a new harness, computer or session needs the server, or when its tools are missing.
 ---
 
 # Installing the knowledge MCP
 
-The server is one read-only Node 24 file, `scripts/knowledge-mcp.mjs`. It answers
-`map` and `search` over `knowledge/`, `skills/` and `runs/` in the current repo.
-Markdown stays the truth.
+The server is one Node 24 file, `scripts/knowledge-mcp.mjs`. It answers `map`
+and `search` over `knowledge/`, `skills/` and `runs/` in the current repo, and
+`remember`, `recall`, `context_add`, `context_search` and `context_get` against
+the local memory and context store. Markdown stays the truth for repo
+knowledge. Memory and context stay under `~/.factory/`.
 
 Track this checklist:
 
@@ -24,13 +26,16 @@ Track this checklist:
 
 ```bash
 node --version                                  # 24 or later
-factory knowledge-mcp --check                   # or: node <factory>/scripts/knowledge-mcp.mjs --check
+node <factory>/scripts/knowledge-mcp.mjs --check
 ```
 
-Resolve `<factory>` first: `FACTORY_ROOT`, then `~/.factory` (`%USERPROFILE%\.factory` on Windows), then the clone. The `factory` launcher lives in `<factory>/bin`.
+Resolve `<factory>` first: `FACTORY_ROOT`, then `~/.factory` (`%USERPROFILE%\.factory` on Windows), then the clone.
 
-The check exits non-zero on a protocol, search, hash or alias failure. Read the
+The check exits non-zero on a protocol, search, hash, alias or store failure. Read the
 first `FAIL` line. Install Node 24 only when `node --version` is below 24.
+
+`node <clone>/scripts/install.mjs` registers the server for every detected
+harness and writes the same config this skill describes.
 
 ## 2. Install for one client
 
@@ -84,12 +89,12 @@ opencode mcp add factory-knowledge --global -- \
   node "$FACTORY/scripts/knowledge-mcp.mjs"
 ```
 
-Then add `"cwd": "."` and `"protocol": "legacy"` by hand. For another client,
-use its own add command or config file with the same three fields.
+Then add `"cwd": "."` and `"protocol": "legacy"` by hand. `scripts/install.mjs` writes
+this entry directly. For another client, use its own add command or config file with the same three fields.
 
 ## 3. Verify
 
-1. Run `factory knowledge-mcp --check`, or `node <factory>/scripts/knowledge-mcp.mjs --check`.
+1. Run `node <factory>/scripts/knowledge-mcp.mjs --check`.
 2. Start a fresh session in the project.
 3. Call `map` with `scope: "modules"`. Compare `workspace` with the project
    folder name. A different name means the working directory is wrong.
@@ -106,7 +111,12 @@ use its own add command or config file with the same three fields.
 - Call `search` for "where does X live?". Read the pointer. The page is truth.
 - A `fresh` verdict means the page still matches its cited files.
 - A `stale` or `missing` verdict means fall back to code, then correct the page.
-- The server never writes. Do not wait for it to update a page.
+- The server never writes repo knowledge. Do not wait for it to update a page.
+- `remember` and `recall` keep durable facts across sessions; `context_add`,
+  `context_search` and `context_get` keep long text out of the context window.
+  When the MCP tools are missing, use the shell fallbacks `node <factory>/scripts/memory.mjs`
+  and `node <factory>/scripts/context.mjs`.
+- Never store secrets in memory, context or knowledge files.
 
 ## 5. Failures
 
@@ -126,7 +136,7 @@ results alone do not indicate a failure.
 ## Rules
 
 - One script copy serves every project. The project supplies the folder.
-- Markdown is the truth. The server is a reader with a verdict.
+- Markdown is the truth for repo knowledge; memory and context are local files.
 - Never edit the server to fit one repo. Change the page or the config.
 
 ## Related

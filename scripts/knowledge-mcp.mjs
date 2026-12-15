@@ -12,9 +12,10 @@ import crypto from "node:crypto";
 import readline from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { remember, recall, addContext, searchContext, getContext, MEMORY_KINDS, MEMORY_SCOPES } from "./workspace-store.mjs";
 
 const SERVER_NAME = "factory-knowledge";
-const SERVER_VERSION = "1.1.0";
+const SERVER_VERSION = "1.2.0";
 const SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const GATES = ["plan", "protection", "evidence", "second-opinion", "report"];
 const SCOPES = ["all", "modules", "decisions", "skills", "runs", "facets"];
@@ -1115,6 +1116,80 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "remember",
+    description:
+      "Store one durable memory entry across sessions and agents. Use scope global for user preferences and general facts, project for facts tied to the current folder. Never store secrets.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", minLength: 1 },
+        kind: { type: "string", enum: MEMORY_KINDS },
+        scope: { type: "string", enum: MEMORY_SCOPES },
+        tags: { type: "array", items: { type: "string" } },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "recall",
+    description:
+      "Search persistent memory from earlier sessions and other agents. Returns compact entries from global memory and the current project.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        scope: { type: "string", enum: ["all", ...MEMORY_SCOPES] },
+        kind: { type: "string", enum: MEMORY_KINDS },
+        limit: { type: "integer", minimum: 1, maximum: 20, default: 5 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "context_add",
+    description:
+      "Store long text or command output outside the context window. Returns a bounded preview and an id for context_search and context_get.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", minLength: 1 },
+        label: { type: "string" },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "context_search",
+    description:
+      "Search stored context entries by query. Returns bounded matching lines with line numbers.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 2 },
+        id: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 10, default: 5 },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "context_get",
+    description: "Read a bounded line range of one stored context entry.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+        offset: { type: "integer", minimum: 1, default: 1 },
+        lines: { type: "integer", minimum: 1, maximum: 200, default: 60 },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asObject(value, name) {
@@ -1167,10 +1242,100 @@ function toolSearch(input) {
   return searchTiered(root, query, kind, limit, tier);
 }
 
+function fromStore(fn) {
+  try {
+    return fn();
+  } catch (error) {
+    throw new RpcError(-32602, error.message);
+  }
+}
+
+function toolRemember(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["text", "kind", "scope", "tags"]);
+  const text = requireString(args.text, "text", 1);
+  if (args.kind !== undefined && !MEMORY_KINDS.includes(args.kind)) {
+    throw new RpcError(-32602, `"kind" must be one of ${MEMORY_KINDS.join(", ")}`);
+  }
+  if (args.scope !== undefined && !MEMORY_SCOPES.includes(args.scope)) {
+    throw new RpcError(-32602, `"scope" must be one of ${MEMORY_SCOPES.join(", ")}`);
+  }
+  if (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.some((t) => typeof t !== "string"))) {
+    throw new RpcError(-32602, '"tags" must be an array of strings');
+  }
+  return fromStore(() => remember({ text, kind: args.kind, scope: args.scope, tags: args.tags }, { env: process.env }));
+}
+
+function toolRecall(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["query", "scope", "kind", "limit"]);
+  if (args.query !== undefined && typeof args.query !== "string") {
+    throw new RpcError(-32602, '"query" must be a string');
+  }
+  const scope = args.scope === undefined ? "all" : args.scope;
+  if (!["all", ...MEMORY_SCOPES].includes(scope)) {
+    throw new RpcError(-32602, '"scope" must be one of all, global, project');
+  }
+  if (args.kind !== undefined && !MEMORY_KINDS.includes(args.kind)) {
+    throw new RpcError(-32602, `"kind" must be one of ${MEMORY_KINDS.join(", ")}`);
+  }
+  const limit = args.limit === undefined ? 5 : args.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+    throw new RpcError(-32602, '"limit" must be an integer from 1 to 20');
+  }
+  return fromStore(() => recall({ query: args.query, scope, kind: args.kind, limit }, { env: process.env }));
+}
+
+function toolContextAdd(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["text", "label"]);
+  if (typeof args.text !== "string" || args.text.trim().length === 0) {
+    throw new RpcError(-32602, '"text" must be a non-empty string');
+  }
+  if (args.label !== undefined && typeof args.label !== "string") {
+    throw new RpcError(-32602, '"label" must be a string');
+  }
+  return fromStore(() => addContext(args.text, { label: args.label, env: process.env }));
+}
+
+function toolContextSearch(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["query", "id", "limit"]);
+  const query = requireString(args.query, "query", 2);
+  if (args.id !== undefined && typeof args.id !== "string") {
+    throw new RpcError(-32602, '"id" must be a string');
+  }
+  const limit = args.limit === undefined ? 5 : args.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
+    throw new RpcError(-32602, '"limit" must be an integer from 1 to 10');
+  }
+  return fromStore(() => searchContext({ query, id: args.id, limit }, { env: process.env }));
+}
+
+function toolContextGet(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["id", "offset", "lines"]);
+  const id = requireString(args.id, "id", 1);
+  const offset = args.offset === undefined ? 1 : args.offset;
+  const lines = args.lines === undefined ? 60 : args.lines;
+  if (!Number.isInteger(offset) || offset < 1) {
+    throw new RpcError(-32602, '"offset" must be an integer of at least 1');
+  }
+  if (!Number.isInteger(lines) || lines < 1 || lines > 200) {
+    throw new RpcError(-32602, '"lines" must be an integer from 1 to 200');
+  }
+  return fromStore(() => getContext({ id, offset, lines }, { env: process.env }));
+}
+
 function callTool(name, input = {}) {
   const args = asObject(input, "arguments");
   if (name === "map") return toolMap(args);
   if (name === "search") return toolSearch(args);
+  if (name === "remember") return toolRemember(args);
+  if (name === "recall") return toolRecall(args);
+  if (name === "context_add") return toolContextAdd(args);
+  if (name === "context_search") return toolContextSearch(args);
+  if (name === "context_get") return toolContextGet(args);
   throw new RpcError(-32601, `unknown tool: ${name}`);
 }
 
@@ -1240,7 +1405,7 @@ function handle(message) {
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
       instructions:
-        "Use factory-knowledge map to orient, then search to find where a behavior lives. Markdown in knowledge/ is the truth.",
+        "Use factory-knowledge map to orient and search to find where a behavior lives. Use recall and remember for durable memory across sessions, and context_add, context_search and context_get to keep long text out of the context window. Markdown in knowledge/ is the truth for repo knowledge.",
     });
   }
   if (method === "ping") return reply(id, {});
@@ -1348,7 +1513,10 @@ async function runCheck() {
   const replies = await probeProtocol(file).catch((error) => failCheck(`protocol: ${error.message}`));
   must(replies[0].result?.serverInfo?.name === SERVER_NAME, "protocol: initialize failed");
   const names = (replies[1].result?.tools || []).map((t) => t.name).sort();
-  must(names.join(",") === "map,search", `protocol: tools/list returned ${names.join(",") || "0 tools"}`);
+  must(
+    names.join(",") === "context_add,context_get,context_search,map,recall,remember,search",
+    `protocol: tools/list returned ${names.join(",") || "0 tools"}`
+  );
 
   const badParams = handle({ jsonrpc: "2.0", id: 9, method: "initialize", params: null });
   must(badParams.error?.code === -32602, "protocol: null params must return -32602");
@@ -1543,6 +1711,47 @@ async function runCheck() {
   expectCode(() => callTool("map", { scope: null }), -32602, "errors: null scope");
   expectCode(() => callTool("search", { query: "gate", limit: null }), -32602, "errors: null limit");
 
+  const savedMemoryDir = process.env.FACTORY_MEMORY_DIR;
+  const savedContextDir = process.env.FACTORY_CONTEXT_DIR;
+  const storeTemp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-store-"));
+  try {
+    process.env.FACTORY_MEMORY_DIR = path.join(storeTemp, "memory");
+    process.env.FACTORY_CONTEXT_DIR = path.join(storeTemp, "context");
+    const stored = callTool("remember", { text: "User wants checks before done", kind: "preference", tags: ["quality"] });
+    must(/^m-/.test(stored.id) && stored.duplicate === false, "store: remember must return a new id");
+    const again = callTool("remember", { text: "User wants checks before done" });
+    must(again.duplicate === true && again.id === stored.id, "store: identical memory must deduplicate");
+    const remembered = callTool("recall", { query: "checks" });
+    must(
+      remembered.results.length === 1 && remembered.results[0].id === stored.id,
+      `store: recall missed the entry, got ${remembered.results.length}`
+    );
+    const context = callTool("context_add", {
+      text: "build started\nerror: boom happened\nsummary: failed\n",
+      label: "log",
+    });
+    must(/^c-/.test(context.id) && /error: boom happened/.test(context.preview), "store: context_add preview missed a signal line");
+    const contextHits = callTool("context_search", { query: "boom" });
+    must(
+      contextHits.results.length === 1 && contextHits.results[0].line === 2,
+      `store: context_search returned ${contextHits.results.length} hit(s)`
+    );
+    const contextSlice = callTool("context_get", { id: context.id, offset: 2, lines: 1 });
+    must(contextSlice.text === "error: boom happened", `store: context_get returned "${contextSlice.text}"`);
+    expectCode(() => callTool("remember", { text: "" }), -32602, "errors: empty memory text");
+    expectCode(() => callTool("remember", { text: "x", scope: "nope" }), -32602, "errors: bad memory scope");
+    expectCode(() => callTool("recall", { limit: 0 }), -32602, "errors: bad recall limit");
+    expectCode(() => callTool("context_add", { text: "   " }), -32602, "errors: empty context text");
+    expectCode(() => callTool("context_search", { query: "" }), -32602, "errors: empty context query");
+    expectCode(() => callTool("context_get", { id: "../memory" }), -32602, "errors: path-like context id");
+  } finally {
+    if (savedMemoryDir === undefined) delete process.env.FACTORY_MEMORY_DIR;
+    else process.env.FACTORY_MEMORY_DIR = savedMemoryDir;
+    if (savedContextDir === undefined) delete process.env.FACTORY_CONTEXT_DIR;
+    else process.env.FACTORY_CONTEXT_DIR = savedContextDir;
+    fs.rmSync(storeTemp, { recursive: true, force: true });
+  }
+
   const gitTemp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-git-"));
   const plainTemp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-plain-"));
   try {
@@ -1673,7 +1882,7 @@ async function runCheck() {
   }
 
   console.log(
-    `check-knowledge-mcp: ok - 2 tools, ${map.skills.length} skills, ${map.modules.length} modules, ${map.stale.length} stale entry(ies); temp folder used for the hash oracle`
+    `check-knowledge-mcp: ok - 7 tools, ${map.skills.length} skills, ${map.modules.length} modules, ${map.stale.length} stale entry(ies); temp folder used for the hash oracle`
   );
 }
 

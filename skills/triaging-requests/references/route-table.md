@@ -8,6 +8,10 @@ becomes a row.
 
 | The request sounds like | Chain | Tier | Outcome |
 | --- | --- | --- | --- |
+| analyze this data, summarize this CSV, chart these numbers | [analyzing-data](../../analyzing-data/SKILL.md) | T1 | answer with computed result and check |
+| write an email, status update, announcement, rewrite this text | [writing-communication](../../writing-communication/SKILL.md) | T1 | draft with audience, purpose and open items |
+| prepare a meeting, meeting notes, agenda, action items | [running-meetings](../../running-meetings/SKILL.md) | T1 | agenda or notes with owners and dates |
+| project status, roadmap, non-code plan, risks and next actions | [managing-projects](../../managing-projects/SKILL.md) | T2 | status with milestones, actions and risks |
 | where is X, how does X work, who calls X | [exploring-codebase](../../exploring-codebase/SKILL.md) | T1 | answer with `path:line` evidence |
 | why is it like this, was this deliberate | [reading-history](../../reading-history/SKILL.md) | T1 | answer citing commits or decisions |
 | does library X do Y, what changed in version N | [researching-sources](../../researching-sources/SKILL.md) | T1 | answer with versioned citation |

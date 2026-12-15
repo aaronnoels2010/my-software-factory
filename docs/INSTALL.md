@@ -8,10 +8,46 @@ End users run the cross-platform installer from a clone or an unpacked release:
 node <clone>/scripts/install.mjs
 ```
 
-It places one canonical copy under `~/.factory/` (`%USERPROFILE%\.factory\` on
-Windows), copies the skills into each detected harness, registers the knowledge
-MCP server where the client CLI allows it, and writes a manifest for
-`--uninstall`. It needs no shell and no git.
+It needs no shell, no git and no dependency. It:
+
+1. Places one canonical copy under `~/.factory/` (`%USERPROFILE%\.factory\` on
+   Windows) with `scripts/`, `skills/` and `knowledge/`.
+2. Copies every skill into each detected harness skill folder. The shared
+   `~/.agents/skills` folder is always filled, because Codex, OpenCode, Cline
+   and other harnesses read it.
+3. Adds a managed `<!-- factory:start -->` block to the harness instruction
+   file, so the harness finds the skills, the MCP server and the CLI fallbacks.
+4. Registers the `factory-knowledge` MCP server with the client CLI where one
+   exists, or merges it into the client config file.
+5. Writes `~/.factory/install-manifest.json` for `--uninstall`.
+
+Reinstall is safe: it replaces `scripts/`, `skills/` and `knowledge/` and
+removes skills the new version no longer ships. It keeps `memory/` and
+`context/`.
+
+| Flag | Effect |
+| --- | --- |
+| `--home DIR` | Use another home folder (tests, portable install). |
+| `--skills-dir DIR` | Also place the skills in another harness folder and record it for uninstall. |
+| `--link` | Symlink skill folders instead of copying them. |
+| `--skip-mcp` | Do not register the MCP server. |
+| `--skip-verify` | Do not run `check-skills.mjs` after install. |
+| `--uninstall` | Remove placements, managed instruction blocks and MCP entries, then `~/.factory/`. |
+| `--dry-run` | Print the plan and write nothing. |
+| `--check` | Run the installer self-test fixtures. |
+
+| Harness | Skills folder | Instruction file | MCP config |
+| --- | --- | --- | --- |
+| Claude Code | `~/.claude/skills` | `~/.claude/CLAUDE.md` | `claude mcp add` |
+| Shared agents | `~/.agents/skills` | - | - |
+| Copilot | `~/.copilot/skills` | - | `~/.copilot/mcp-config.json` |
+| Codex | `~/.codex/skills` | `~/.codex/AGENTS.md` | `~/.codex/config.toml` |
+| OpenCode | `~/.config/opencode/skills` | `~/.config/opencode/AGENTS.md` | `~/.config/opencode/opencode.json` |
+| Cursor | `~/.cursor/skills` | - | `~/.cursor/mcp.json` |
+| Gemini | `~/.gemini/skills` | `~/.gemini/GEMINI.md` | `~/.gemini/settings.json` |
+| Windsurf | `~/.codeium/windsurf/skills` | - | `~/.codeium/windsurf/mcp_config.json` |
+| Continue | `~/.continue/skills` | - | - |
+| Qwen | `~/.qwen/skills` | - | - |
 
 Run a script with node from the canonical copy:
 
@@ -20,8 +56,23 @@ node ~/.factory/scripts/check-skills.mjs
 node ~/.factory/scripts/agents.mjs write
 ```
 
-Examples: `check-skills.mjs`, `agents.mjs write`, `repo-map-scan.mjs scan`,
-`check-links.mjs`.
+## Persistent memory and context
+
+Memory holds durable facts across sessions and agents. Context holds long text
+outside the context window: command output, logs, documents.
+
+```bash
+node ~/.factory/scripts/memory.mjs remember "User prefers short replies" --kind preference --scope global
+node ~/.factory/scripts/memory.mjs recall --query "prefers"
+node ~/.factory/scripts/context.mjs add --label build < build.log
+node ~/.factory/scripts/context.mjs search "error"
+node ~/.factory/scripts/context.mjs show <id>
+```
+
+The `factory-knowledge` MCP server exposes the same store as `remember`,
+`recall`, `context_add`, `context_search` and `context_get`. With no MCP, the
+CLI is the fallback. `FACTORY_HOME`, `FACTORY_MEMORY_DIR` and
+`FACTORY_CONTEXT_DIR` override the default paths. Never store secrets.
 
 ## Tier agents in a repo
 
@@ -45,15 +96,6 @@ scripts/link-skills.sh --unlink # remove links that point into this repo
 node scripts/check-links.mjs    # compare link or copy content with the repo
 ```
 
-| Harness | Reads |
-| --- | --- |
-| Claude Code | `~/.claude/skills` |
-| omo / senpi | `~/.agents/skills` |
-| OpenCode | `~/.claude/skills` and `~/.agents/skills` |
-| GitHub Copilot, VS Code | `~/.claude/skills`, `~/.agents/skills`, `~/.copilot/skills` |
-| GitHub Copilot CLI | `~/.agents/skills`, `~/.copilot/skills` |
-| Codex | `AGENTS.md`; it does not load skill folders |
-
 On Windows, use Git Bash or WSL for the link script, or `copilot skill add
 <clone>/skills`, or a junction per skill:
 `mklink /J %USERPROFILE%\.claude\skills\<name> <clone>\skills\<name>`.
@@ -62,8 +104,8 @@ Do not edit a skill inside a harness folder. Edit it in the clone.
 
 ## Knowledge server
 
-The server answers `map` and `search` from `knowledge/`, `skills/` and `runs/`.
-It is read-only and needs no dependency.
+The server answers `map`, `search`, `remember`, `recall`, `context_add`,
+`context_search` and `context_get`. It needs no dependency.
 
 ```bash
 node scripts/knowledge-mcp.mjs --check

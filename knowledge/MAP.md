@@ -1,13 +1,14 @@
 # Map
 
-What this repo is: a harness-neutral skill library for Claude Code, omo/senpi and Codex, one skill per job.
+What this repo is: a portable work environment and harness-neutral skill library for any AI harness, one skill per job, with persistent memory, a context store and a knowledge MCP server.
 
 | Module | Owns | Entry point | Page |
 | --- | --- | --- | --- |
 | skill-library | `skills/*/SKILL.md`, the contract | `skills/README.md:1` | modules/skill-library.md |
 | harness-linking | symlinks into each harness | `scripts/link-skills.sh:1` | modules/harness-linking.md |
 | validator | the rules a skill must pass | `scripts/check-skills.mjs:1` | modules/validator.md |
-| knowledge-mcp | the read-only MCP server | `scripts/knowledge-mcp.mjs:1` | modules/knowledge-mcp.md |
+| knowledge-mcp | the MCP server: map, search, memory and context tools | `scripts/knowledge-mcp.mjs:1` | modules/knowledge-mcp.md |
+| workspace-store | persistent memory and context store, with CLI fallbacks | `scripts/workspace-store.mjs:1` | modules/workspace-store.md |
 | repo-map | the scanner, the config and the facet pages | `scripts/repo-map-scan.mjs:1` | modules/repo-map.md |
 | tier-agents | T1/T2/T3 model IDs and the generated agent files | `scripts/agents.mjs:1` | `scripts/tiers.json` (no page yet) |
 | report-contract | the result envelope, its schema and checker | `scripts/check-report.mjs:1` | modules/report-contract.md |
@@ -25,6 +26,7 @@ None yet. A flow page is written on the second ask of the same question. See `qu
 | 0003 | Workspace memory is Markdown in `knowledge/`, edges computed not stored | accepted |
 | 0004 | Every request is routed through one table before work starts | accepted |
 | 0005 | The harness runs the loop; the runner, gate and trace scripts are removed | accepted |
+| 0006 | Portable work environment: one installer for every harness, persistent memory and context stores, general work skills | accepted |
 
 ## Not here
 

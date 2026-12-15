@@ -7,6 +7,12 @@ file. The harness runs the work; there is no runner script.
 Install, harness setup, the knowledge server and the repo map:
 [docs/INSTALL.md](docs/INSTALL.md).
 
+`node scripts/install.mjs` makes this one portable work environment on any
+computer and any harness: one canonical copy at `~/.factory/`, skills in every
+detected harness folder, a managed instruction block, the `factory-knowledge`
+MCP server registered, and persistent memory and context stores under
+`~/.factory/memory/` and `~/.factory/context/`.
+
 ## Start here
 
 1. The request names a skill. Read that skill and follow it.
@@ -54,6 +60,17 @@ missing capability is one line in `knowledge/gaps.md`. A repo fact for the next
 session is one line in `knowledge/journal.md`. Read `knowledge/MAP.md` before you
 re-derive anything about this repo.
 
+## Memory and context
+
+- Durable facts across sessions and agents go in the memory store:
+  `remember` and `recall`, or `node scripts/memory.mjs`.
+- Long output stays out of the context window: store it with `context_add`,
+  then read a bounded range with `context_search` and `context_get`, or
+  `node scripts/context.mjs`.
+- Both are MCP tools on `factory-knowledge`, and both fall back to the CLI when
+  MCP is absent.
+- Never store secrets in memory, context or knowledge files.
+
 ## Result block
 
 Every reply ends with the result block from `scripts/report-schema.json`:
@@ -73,6 +90,10 @@ Read a skill file before you do that job. Do not guess its steps.
 | [orchestrating-factory](skills/orchestrating-factory/SKILL.md) | A job has several slices, or must run to the end unattended. |
 | [adopting-repos](skills/adopting-repos/SKILL.md) | The factory meets a new repository, or one with its own tooling. |
 | [installing-knowledge-mcp](skills/installing-knowledge-mcp/SKILL.md) | A harness, computer or session needs the knowledge server. |
+| [analyzing-data](skills/analyzing-data/SKILL.md) | A dataset, table, log or metrics export must become a verified answer, summary or chart. |
+| [writing-communication](skills/writing-communication/SKILL.md) | A non-code message such as an email, update, announcement or summary must be written or rewritten. |
+| [running-meetings](skills/running-meetings/SKILL.md) | A meeting needs an agenda, or notes must record decisions and action items. |
+| [managing-projects](skills/managing-projects/SKILL.md) | Non-code work needs a plan, status report, milestone list, risk list or next actions. |
 | [mapping-repos](skills/mapping-repos/SKILL.md) | A repository needs its first repo map, or the map is partial or stale. |
 | [navigating-repos](skills/navigating-repos/SKILL.md) | A question asks where code lives, and a repo map exists. |
 | [scoping-tasks](skills/scoping-tasks/SKILL.md) | A request is vague, large, or has no clear end state. |

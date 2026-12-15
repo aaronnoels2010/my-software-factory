@@ -1,6 +1,6 @@
 # skill-library
 
-Purpose:      Holds one folder per job under `skills/`, each with a SKILL.md that any harness can load.
+Purpose:      Holds one folder per job under `skills/`, each with a SKILL.md that any harness can load; general work and specialised work are grouped in `skills/README.md`.
 Entry points: `skills/README.md:1` -> the contract; `AGENTS.md:1` -> the index Codex reads, with `## Start here` as the default door to `triaging-requests`
 Depends on:   validator
 Depended on by: harness-linking
@@ -24,4 +24,4 @@ Depended on by: harness-linking
 - A skill that names a skill which does not exist fails the link check, so cross-references ship in the same change as their target.
 - `_template` is skipped by both scripts because the folder starts with `_`.
 
-Basis: skills/README.md@3dd10b4fd947, AGENTS.md@561ec8e1d45e
+Basis: skills/README.md@249acd43730b, AGENTS.md@c0d958d4e3fa

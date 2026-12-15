@@ -32,4 +32,4 @@ Gotchas:
 - A stale row is reported, not fixed. Run `scan`, then refill the changed rows.
 - The scanner is a separate file from the server: the server stays read-only.
 
-Basis: scripts/repo-map-scan.mjs@dd1493e78df5, .repo-map.jsonc@e90dfaffe2e8
+Basis: scripts/repo-map-scan.mjs@ae6108560b1c, .repo-map.jsonc@e6376822ab1b
