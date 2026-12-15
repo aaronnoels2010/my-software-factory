@@ -16,4 +16,4 @@ Sources: 6
 | scripts/knowledge-mcp.mjs | - | Serves map and search over the pages; read-only, offline and model-free. |
 | scripts/repo-map-scan.mjs | - | Writes the facet pages and verifies each Basis hash. |
 
-Basis: scripts/agents.mjs@05bd6255e577, scripts/check-links.mjs@c9021a2a3458, scripts/check-skills.mjs@21c8c7bee82e, scripts/install.mjs@a281c92cd619, scripts/knowledge-mcp.mjs@a1931a463e08, scripts/repo-map-scan.mjs@ae6108560b1c
+Basis: scripts/agents.mjs@05bd6255e577, scripts/check-links.mjs@c9021a2a3458, scripts/check-skills.mjs@21c8c7bee82e, scripts/install.mjs@ce011e381db1, scripts/knowledge-mcp.mjs@a1931a463e08, scripts/repo-map-scan.mjs@ae6108560b1c

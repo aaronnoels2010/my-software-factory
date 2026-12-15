@@ -13,31 +13,27 @@ Windows), copies the skills into each detected harness, registers the knowledge
 MCP server where the client CLI allows it, and writes a manifest for
 `--uninstall`. It needs no shell and no git.
 
-Add the launcher folder to `PATH`, so `factory <script>` runs
-`scripts/<script>.mjs` from any folder:
+Run a script with node from the canonical copy:
 
 ```bash
-export PATH="$HOME/.factory/bin:$PATH"   # macOS and Linux
+node ~/.factory/scripts/check-skills.mjs
+node ~/.factory/scripts/agents.mjs write
 ```
 
-```bat
-set PATH=%USERPROFILE%\.factory\bin;%PATH%
-```
-
-Examples: `factory check-skills`, `factory agents write`,
-`factory repo-map-scan scan`, `factory check-links`.
+Examples: `check-skills.mjs`, `agents.mjs write`, `repo-map-scan.mjs scan`,
+`check-links.mjs`.
 
 ## Tier agents in a repo
 
 In each repo that should use the tier agents:
 
 ```bash
-factory agents write     # or: node <factory>/scripts/agents.mjs write
+node <factory>/scripts/agents.mjs write
 ```
 
 It writes `factory-t1/t2/t3` into `.github/agents/`, `.claude/agents/` and
 `.opencode/agents/`, with the model IDs from `scripts/tiers.json`.
-`factory agents verify` fails when a file is missing or stale.
+`node <factory>/scripts/agents.mjs verify` fails when a file is missing or stale.
 
 ## Contributor setup (links)
 
