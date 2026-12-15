@@ -13,7 +13,7 @@ Depended on by: harness-linking
 | Frontmatter holds only `name` and `description` | `scripts/check-skills.mjs` |
 | A description says what the skill does, then `Use when`, in the third person | `scripts/check-skills.mjs` |
 | Every relative `.md` link resolves | `scripts/check-skills.mjs` |
-| `AGENTS.md` lists exactly the skills that exist | `scripts/check-skills.mjs` |
+| Every skill is listed in `skills/README.md`, `AGENTS.md` and the route table, with no unknown entries | `scripts/check-skills.mjs` |
 
 ## Gotchas
 
@@ -24,4 +24,4 @@ Depended on by: harness-linking
 - A skill that names a skill which does not exist fails the link check, so cross-references ship in the same change as their target.
 - `_template` is skipped by both scripts because the folder starts with `_`.
 
-Basis: skills/README.md@249acd43730b, AGENTS.md@2d230199872e
+Basis: skills/README.md@0191f1041883, AGENTS.md@db78da4d65cd

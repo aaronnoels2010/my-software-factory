@@ -2,15 +2,16 @@
 // Cross-platform installer. Places one canonical factory copy per user and
 // the skill folders into each detected harness. No shell, no git needed.
 // Usage: install.mjs [--home DIR] [--skills-dir DIR] [--link] [--skip-mcp] [--skip-verify]
-//        [--uninstall] [--dry-run] [--check]
+//        [--uninstall] [--update] [--dry-run] [--check]
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, cpSync, mkdtempSync, readdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { tmpdir, homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { digestMemory } from "./workspace-store.mjs";
 
 const FACTORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const VERSION = existsSync(join(FACTORY_ROOT, "VERSION")) ? readFileSync(join(FACTORY_ROOT, "VERSION"), "utf8").trim() : "dev";
+const versionOf = (root) => existsSync(join(root, "VERSION")) ? readFileSync(join(root, "VERSION"), "utf8").trim() : "dev";
 const CANONICAL_DIRS = ["scripts", "skills", "knowledge"];
 const BOOTSTRAP_START = "<!-- factory:start -->";
 const BOOTSTRAP_END = "<!-- factory:end -->";
@@ -51,7 +52,7 @@ function bootstrapText(canonical) {
     "Use the `factory-knowledge` MCP server when it is available: `map`, `search`, `recall`, `remember`, `context_add`, `context_search`, `context_get`.",
     "If the MCP tools are missing, use the shell fallbacks:",
     `- \`node ${root}/scripts/agents.mjs resolve\` routes a request to skills`,
-    `- \`node ${root}/scripts/memory.mjs recall\`, \`remember\`, \`update\`, \`forget\`, \`digest\` keep durable memory; \`${root}/memory/digest.md\` is the synced global digest`,
+    `- \`node ${root}/scripts/memory.mjs recall\`, \`remember\`, \`update\`, \`forget\`, \`digest\` keep durable memory; the global digest at \`${root}/memory/digest.md\` is injected at session start where supported, otherwise read it at session start`,
     `- \`node ${root}/scripts/context.mjs add\`, \`search\`, \`run\`, \`prune\` keep long output out of context`,
     `- \`node ${root}/scripts/doctor.mjs\` checks the installed copy, harnesses, MCP configs and stores`,
     `- Every reply ends with the result envelope in \`scripts/report-schema.json\`; validate it with \`node ${root}/scripts/check-report.mjs\`.`,
@@ -82,8 +83,8 @@ function removeBlock(file) {
   writeFileSync(file, next ? next + "\n" : "");
 }
 
-function skillNames() {
-  const base = join(FACTORY_ROOT, "skills");
+function skillNames(root = FACTORY_ROOT) {
+  const base = join(root, "skills");
   if (!existsSync(base)) return [];
   return readdirSync(base, { withFileTypes: true })
     .filter((e) => e.isDirectory() && !e.name.startsWith("_") && !e.name.startsWith("."))
@@ -144,6 +145,79 @@ function removeMcp(file) {
     if (hadFlat || hadOpencode) writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
   } catch { /* unreadable config: remove by hand */ }
 }
+function mergeHookJson(file, group, marker) {
+  const data = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  data.hooks = data.hooks && typeof data.hooks === "object" ? data.hooks : {};
+  data.hooks.SessionStart = Array.isArray(data.hooks.SessionStart) ? data.hooks.SessionStart : [];
+  const has = data.hooks.SessionStart.some((g) => Array.isArray(g.hooks) && g.hooks.some((h) => typeof h.command === "string" && h.command.includes(marker)));
+  if (!has) data.hooks.SessionStart.push(group);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+}
+function removeHookJson(file, marker) {
+  if (!existsSync(file)) return;
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    if (!data.hooks || !Array.isArray(data.hooks.SessionStart)) return;
+    data.hooks.SessionStart = data.hooks.SessionStart.map((g) => {
+      if (!Array.isArray(g.hooks)) return g;
+      return { ...g, hooks: g.hooks.filter((h) => !(typeof h.command === "string" && h.command.includes(marker))) };
+    }).filter((g) => !Array.isArray(g.hooks) || g.hooks.length > 0);
+    if (data.hooks.SessionStart.length === 0) delete data.hooks.SessionStart;
+    if (Object.keys(data.hooks).length === 0) delete data.hooks;
+    writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+  } catch { /* unreadable config: remove by hand */ }
+}
+function mergeOpencodeInstructions(file, digestFile) {
+  const data = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const list = Array.isArray(data.instructions) ? data.instructions : [];
+  if (!list.includes(digestFile)) list.push(digestFile);
+  data.instructions = list;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+}
+function removeOpencodeInstructions(file, digestFile) {
+  if (!existsSync(file)) return;
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    if (!Array.isArray(data.instructions)) return;
+    data.instructions = data.instructions.filter((entry) => entry !== digestFile);
+    writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+  } catch { /* unreadable config: remove by hand */ }
+}
+function registerPriming(canonical, home, targets) {
+  const configured = new Set(targets.map((t) => t.harness));
+  const script = join(canonical, "scripts", "memory-prime.mjs").replace(/\\/g, "/");
+  const lines = [];
+  const entries = [];
+  try { digestMemory({ env: { FACTORY_HOME: canonical } }); } catch { /* digest refreshes on next write */ }
+  const addHook = (harness, file, group, note = "") => {
+    try {
+      mergeHookJson(file, group, script);
+      lines.push(`${harness}: digest hook in ${file}${note}`);
+      entries.push({ harness, file, kind: "hook", hook: "SessionStart", value: script });
+    } catch (e) { lines.push(`${harness}: priming FAILED (${e.message})`); }
+  };
+  if (configured.has("claude")) {
+    addHook("claude", join(home, ".claude", "settings.json"), { hooks: [{ type: "command", command: `node "${script}" claude`, timeout: 10 }] });
+  }
+  if (configured.has("codex")) {
+    addHook("codex", join(home, ".codex", "hooks.json"), { matcher: "startup|resume|clear|compact|fork", hooks: [{ type: "command", command: `node "${script}" codex`, timeout: 10 }] }, " (trust it once with /hooks)");
+  }
+  if (configured.has("gemini")) {
+    addHook("gemini", join(home, ".gemini", "settings.json"), { hooks: [{ type: "command", command: `node "${script}" gemini`, timeout: 10000 }] });
+  }
+  if (configured.has("opencode")) {
+    try {
+      const file = join(home, ".config", "opencode", "opencode.json");
+      const digestFile = join(canonical, "memory", "digest.md").replace(/\\/g, "/");
+      mergeOpencodeInstructions(file, digestFile);
+      lines.push(`opencode: digest instruction in ${file}`);
+      entries.push({ harness: "opencode", file, kind: "instructions", value: digestFile });
+    } catch (e) { lines.push(`opencode: priming FAILED (${e.message})`); }
+  }
+  return { lines, entries };
+}
 function registerMcp(canonical, home, noCli = false) {
   const server = join(canonical, "scripts", "knowledge-mcp.mjs");
   const lines = [];
@@ -191,10 +265,12 @@ function registerMcp(canonical, home, noCli = false) {
 function runInstall(opts = {}) {
   const home = resolve(opts.home || homedir());
   const canonical = join(home, ".factory");
+  const sourceRoot = resolve(opts.sourceRoot || FACTORY_ROOT);
+  const version = versionOf(sourceRoot);
   const targets = detectTargets(home);
   if (opts.skillsDir) targets.push({ harness: "custom", skillsDir: resolve(opts.skillsDir) });
-  const skills = skillNames();
-  if (opts.dryRun) return { canonical, targets: targets.map((t) => t.harness), placed: targets.length * skills.length, dryRun: true, verifyOk: null, mcp: [], version: VERSION };
+  const skills = skillNames(sourceRoot);
+  if (opts.dryRun) return { canonical, targets: targets.map((t) => t.harness), placed: targets.length * skills.length, dryRun: true, verifyOk: null, mcp: [], priming: [], version };
   // Remove what a previous install placed but this version no longer ships.
   const oldManifest = join(canonical, "install-manifest.json");
   let pruned = 0;
@@ -207,13 +283,17 @@ function runInstall(opts = {}) {
     } catch { /* unreadable manifest: nothing to prune */ }
   }
   for (const dir of CANONICAL_DIRS) {
-    const src = join(FACTORY_ROOT, dir);
-    rmSync(join(canonical, dir), { recursive: true, force: true });
-    if (existsSync(src)) cpSync(src, join(canonical, dir), { recursive: true });
+    const src = join(sourceRoot, dir);
+    const dest = join(canonical, dir);
+    if (resolve(src) === resolve(dest)) continue;
+    rmSync(dest, { recursive: true, force: true });
+    if (existsSync(src)) cpSync(src, dest, { recursive: true });
   }
-  for (const f of ["VERSION", "opencode.jsonc", ".github", ".claude", ".codex"]) {
-    const src = join(FACTORY_ROOT, f);
-    if (existsSync(src)) cpSync(src, join(canonical, f), { recursive: true });
+  for (const f of ["VERSION", "AGENTS.md", "opencode.jsonc", ".github", ".claude", ".codex"]) {
+    const src = join(sourceRoot, f);
+    const dest = join(canonical, f);
+    if (resolve(src) === resolve(dest)) continue;
+    if (existsSync(src)) cpSync(src, dest, { recursive: true });
   }
   const placements = [];
   let placed = 0;
@@ -237,14 +317,15 @@ function runInstall(opts = {}) {
   }
   const registered = opts.skipMcp ? { lines: ["mcp registration skipped"], files: [] } : registerMcp(canonical, home, !!opts.noCli);
   const mcp = registered.lines;
+  const priming = registerPriming(canonical, home, targets);
   const manifestPath = join(canonical, "install-manifest.json");
-  writeFileSync(manifestPath, JSON.stringify({ version: VERSION, installedAt: new Date().toISOString(), canonical, source: FACTORY_ROOT, placements, instructions, mcpFiles: registered.files, mcp }, null, 2) + "\n");
+  writeFileSync(manifestPath, JSON.stringify({ version, installedAt: new Date().toISOString(), canonical, source: sourceRoot, placements, instructions, mcpFiles: registered.files, mcp, priming: priming.entries }, null, 2) + "\n");
   let verifyOk = null;
   if (!opts.skipVerify) {
     const d = spawnSync(process.execPath, [join(canonical, "scripts", "check-skills.mjs")], { encoding: "utf8", timeout: 120000, maxBuffer: 1024 * 1024 });
     verifyOk = d.status === 0;
   }
-  return { canonical, targets: targets.map((t) => t.harness), placed, pruned, manifest: manifestPath, mcp, instructions, verifyOk, version: VERSION };
+  return { canonical, targets: targets.map((t) => t.harness), placed, pruned, manifest: manifestPath, mcp, priming: priming.lines, instructions, verifyOk, version };
 }
 function runUninstall(opts = {}) {
   const home = resolve(opts.home || homedir());
@@ -257,6 +338,10 @@ function runUninstall(opts = {}) {
     for (const p of m.placements || []) { if (existsSync(p.to)) { rmSync(p.to, { recursive: true, force: true }); removed++; } }
     for (const file of m.instructions || []) removeBlock(file);
     for (const file of m.mcpFiles || []) removeMcp(file);
+    for (const entry of m.priming || []) {
+      if (entry.kind === "instructions") removeOpencodeInstructions(entry.file, entry.value);
+      else if (entry.kind === "hook") removeHookJson(entry.file, entry.value);
+    }
   } catch { /* manifest unreadable: still remove the canonical copy */ }
   if (existsSync(canonical)) {
     const keep = new Set(["memory", "context"]);
@@ -266,6 +351,48 @@ function runUninstall(opts = {}) {
     if (readdirSync(canonical).length === 0) rmSync(canonical, { recursive: true, force: true });
   }
   return { removed: removed + 1, canonical };
+}
+
+function hasCanonicalSource(dir) {
+  return Boolean(dir) && existsSync(join(dir, "scripts")) && existsSync(join(dir, "skills")) && existsSync(join(dir, "knowledge"));
+}
+function runUpdate(opts = {}) {
+  const home = resolve(opts.home || homedir());
+  const canonical = join(home, ".factory");
+  const manifestPath = join(canonical, "install-manifest.json");
+  let manifest = null;
+  try { if (existsSync(manifestPath)) manifest = JSON.parse(readFileSync(manifestPath, "utf8")); } catch { /* no manifest: reinstall from a source below */ }
+  const snapshotDir = join(canonical, "backups", "update-" + new Date().toISOString().replace(/[:.]/g, "-"));
+  let snapshot = null;
+  for (const name of ["memory", "context"]) {
+    const src = join(canonical, name);
+    if (!existsSync(src)) continue;
+    mkdirSync(snapshotDir, { recursive: true });
+    cpSync(src, join(snapshotDir, name), { recursive: true });
+    snapshot = snapshotDir;
+  }
+  const candidates = [];
+  if (opts.sourceRoot) candidates.push(resolve(opts.sourceRoot));
+  if (opts.repoRoot) candidates.push(resolve(opts.repoRoot));
+  candidates.push(FACTORY_ROOT);
+  if (manifest?.source) candidates.push(resolve(manifest.source));
+  candidates.push(canonical);
+  const repoRoot = opts.repoRoot ? resolve(opts.repoRoot) : candidates.find((p) => existsSync(join(p, ".git")) && hasCanonicalSource(p)) || null;
+  const sourceRoot = opts.sourceRoot ? resolve(opts.sourceRoot) : repoRoot || candidates.find(hasCanonicalSource) || canonical;
+  let pulled = { ok: true, skipped: true, output: "no git checkout; skipped pull" };
+  if (repoRoot && !opts.skipPull) {
+    const r = spawnSync("git", ["-C", repoRoot, "pull", "--ff-only"], { encoding: "utf8", timeout: 180000, maxBuffer: 2 * 1024 * 1024 });
+    pulled = { ok: r.status === 0, status: r.status, output: ((r.stdout || "") + (r.stderr || "")).trim() };
+  }
+  if (!pulled.ok) return { ok: false, snapshot, sourceRoot, repo: repoRoot, pulled };
+  const install = runInstall({ ...opts, home, sourceRoot });
+  const doctorScript = join(canonical, "scripts", "doctor.mjs");
+  let doctor = { ok: false, output: `missing ${doctorScript}` };
+  if (existsSync(doctorScript)) {
+    const d = spawnSync(process.execPath, [doctorScript, "--home", home], { encoding: "utf8", timeout: 180000, maxBuffer: 2 * 1024 * 1024 });
+    doctor = { ok: d.status === 0, output: ((d.stdout || "") + (d.stderr || "")).trim() };
+  }
+  return { ok: install.verifyOk !== false && doctor.ok, snapshot, sourceRoot, repo: repoRoot, pulled, install, doctor };
 }
 
 // --------------------------------------------------------------- fixtures --
@@ -278,6 +405,7 @@ function runFixtures() {
     mkdirSync(join(home, ".claude"), { recursive: true });
     mkdirSync(join(home, ".cursor"), { recursive: true });
     mkdirSync(join(home, ".codex"), { recursive: true });
+    mkdirSync(join(home, ".gemini"), { recursive: true });
     mkdirSync(join(home, ".config", "opencode"), { recursive: true });
     writeFileSync(join(home, ".claude", "CLAUDE.md"), "# My rules\n\nKeep this.\n");
     writeFileSync(join(home, ".codex", "config.toml"), "model = \"x\"\n");
@@ -287,6 +415,19 @@ function runFixtures() {
     check("install adds a managed instruction block and keeps user content", readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("Keep this.") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes(BOOTSTRAP_START) && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("factory-knowledge") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("result envelope") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("digest.md") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("doctor.mjs"), "claude block");
     check("install registers json and toml harness MCP configs", existsSync(join(home, ".cursor", "mcp.json")) && readFileSync(join(home, ".codex", "config.toml"), "utf8").includes("[mcp_servers.factory-knowledge]") && readFileSync(join(home, ".codex", "config.toml"), "utf8").includes("model = \"x\"") && JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8")).mcp.servers["factory-knowledge"].protocol === "legacy", "mcp configs");
     check("install writes canonical copy and manifest", existsSync(join(r1.canonical, "scripts", "agents.mjs")) && existsSync(join(r1.canonical, "scripts", "install.mjs")) && existsSync(join(r1.canonical, "scripts", "doctor.mjs")) && existsSync(join(r1.canonical, "skills", "triaging-requests", "SKILL.md")) && existsSync(join(home, ".factory", "install-manifest.json")), r1.canonical);
+    const claudeSettings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
+    const geminiSettings = JSON.parse(readFileSync(join(home, ".gemini", "settings.json"), "utf8"));
+    const codexHooks = JSON.parse(readFileSync(join(home, ".codex", "hooks.json"), "utf8"));
+    const opencodeConfig = JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8"));
+    const digestPath = join(r1.canonical, "memory", "digest.md").replace(/\\/g, "/");
+    check("install registers memory priming hooks and opencode digest instruction", JSON.stringify(claudeSettings.hooks?.SessionStart || "").includes("memory-prime.mjs") && JSON.stringify(geminiSettings.hooks?.SessionStart || "").includes("memory-prime.mjs") && JSON.stringify(codexHooks.hooks?.SessionStart || "").includes("memory-prime.mjs") && opencodeConfig.instructions.includes(digestPath) && existsSync(join(r1.canonical, "memory", "digest.md")), "priming");
+    const primeDir = join(root, "prime-memory");
+    mkdirSync(primeDir, { recursive: true });
+    writeFileSync(join(primeDir, "memory.jsonl"), JSON.stringify({ id: "m-prime", scope: "global", kind: "preference", text: "Prefer small checks", createdAt: "2026-01-01T00:00:00.000Z" }) + "\n");
+    const primeRun = spawnSync(process.execPath, [join(r1.canonical, "scripts", "memory-prime.mjs")], { encoding: "utf8", env: { ...process.env, FACTORY_MEMORY_DIR: primeDir } });
+    let primeJson = {};
+    try { primeJson = JSON.parse(primeRun.stdout); } catch { /* checked below */ }
+    check("memory-prime emits valid SessionStart context", primeRun.status === 0 && primeJson.hookSpecificOutput?.hookEventName === "SessionStart" && primeJson.hookSpecificOutput?.additionalContext.includes("Prefer small checks"), primeRun.stdout + primeRun.stderr);
     const oldSkill = join(home, ".claude", "skills", "old-skill");
     mkdirSync(oldSkill, { recursive: true });
     writeFileSync(join(r1.canonical, "scripts", "old-runner.mjs"), "");
@@ -296,24 +437,56 @@ function runFixtures() {
     const r2 = runInstall({ home, skillsDir: custom, noCli: true, skipVerify: true });
     check("re-install removes a skill and a script the new version no longer ships", r2.pruned === 1 && !existsSync(oldSkill) && !existsSync(join(r1.canonical, "scripts", "old-runner.mjs")), `pruned ${r2.pruned}`);
     check("install is idempotent", r2.placed === r1.placed && existsSync(join(home, ".claude", "skills", "triaging-requests", "SKILL.md")), `${r1.placed} ${r2.placed}`);
+    check("re-install keeps one priming hook per harness", readFileSync(join(home, ".claude", "settings.json"), "utf8").split("memory-prime.mjs").length === 2 && readFileSync(join(home, ".codex", "hooks.json"), "utf8").split("memory-prime.mjs").length === 2 && readFileSync(join(home, ".gemini", "settings.json"), "utf8").split("memory-prime.mjs").length === 2 && JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8")).instructions.filter((x) => x === digestPath).length === 1, "duplicate priming");
     check("re-install keeps one managed block", readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").split(BOOTSTRAP_START).length === 2, "duplicate block");
     const u = runUninstall({ home });
-    check("uninstall removes placements and canonical copy", u.removed > 0 && !existsSync(join(home, ".claude", "skills", "triaging-requests")) && !existsSync(join(custom, "triaging-requests")) && !existsSync(join(home, ".factory")), JSON.stringify(u));
+    check("uninstall removes placements and canonical code, keeps stores", u.removed > 0 && !existsSync(join(home, ".claude", "skills", "triaging-requests")) && !existsSync(join(custom, "triaging-requests")) && !existsSync(join(home, ".factory", "scripts")) && !existsSync(join(home, ".factory", "install-manifest.json")), JSON.stringify(u));
     const claudeAfter = readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8");
     const cursorAfter = JSON.parse(readFileSync(join(home, ".cursor", "mcp.json"), "utf8"));
     const opencodeAfter = JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8"));
     check("uninstall removes managed instructions and MCP entries, keeps user config", claudeAfter.includes("Keep this.") && !claudeAfter.includes(BOOTSTRAP_START) && !("factory-knowledge" in cursorAfter.mcpServers) && !("factory-knowledge" in opencodeAfter.mcp.servers), "uninstall cleanup");
+    check("uninstall removes memory priming config", !claudeAfter.includes("memory-prime.mjs") && !readFileSync(join(home, ".codex", "hooks.json"), "utf8").includes("memory-prime.mjs") && !readFileSync(join(home, ".gemini", "settings.json"), "utf8").includes("memory-prime.mjs") && !(opencodeAfter.instructions || []).some((x) => String(x).includes("digest.md")), "priming cleanup");
     mkdirSync(join(home, ".factory", "memory"), { recursive: true });
     writeFileSync(join(home, ".factory", "memory", "memory.jsonl"), "{\"text\":\"keep\"}\n");
     runUninstall({ home });
     check("uninstall keeps memory and context", existsSync(join(home, ".factory", "memory", "memory.jsonl")) && !existsSync(join(home, ".factory", "scripts")), "memory retention");
+    if (hasBin("git")) {
+      const git = (cwd, args) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 60000, env: { ...process.env, GIT_AUTHOR_NAME: "factory", GIT_AUTHOR_EMAIL: "factory@example.invalid", GIT_COMMITTER_NAME: "factory", GIT_COMMITTER_EMAIL: "factory@example.invalid" } });
+      const updHome = join(root, "upd-home");
+      for (const dir of [".claude", ".codex", ".config/opencode"]) mkdirSync(join(updHome, dir), { recursive: true });
+      const updRepo = join(root, "upd-repo");
+      mkdirSync(updRepo, { recursive: true });
+      for (const name of ["scripts", "skills", "knowledge"]) cpSync(join(FACTORY_ROOT, name), join(updRepo, name), { recursive: true });
+      writeFileSync(join(updRepo, "VERSION"), "1.0.0\n");
+      const origin = join(root, "upd-origin.git");
+      mkdirSync(origin, { recursive: true });
+      if (git(updRepo, ["init"]).status !== 0 || git(origin, ["init", "--bare"]).status !== 0) throw new Error("git init failed");
+      git(updRepo, ["checkout", "-B", "main"]);
+      git(updRepo, ["add", "."]);
+      if (git(updRepo, ["commit", "-m", "seed"]).status !== 0) throw new Error("git commit failed");
+      git(updRepo, ["remote", "add", "origin", origin]);
+      if (git(updRepo, ["push", "-u", "origin", "main"]).status !== 0) throw new Error("git push failed");
+      runInstall({ home: updHome, noCli: true, skipVerify: true, sourceRoot: updRepo });
+      const updCanonical = join(updHome, ".factory");
+      mkdirSync(join(updCanonical, "memory"), { recursive: true });
+      mkdirSync(join(updCanonical, "context"), { recursive: true });
+      writeFileSync(join(updCanonical, "memory", "memory.jsonl"), JSON.stringify({ id: "m-keep", scope: "global", kind: "fact", text: "Keep me", createdAt: "2026-01-01T00:00:00.000Z" }) + "\n");
+      writeFileSync(join(updCanonical, "context", "context.jsonl"), JSON.stringify({ id: "c-keep", text: "Keep context" }) + "\n");
+      writeFileSync(join(updRepo, "VERSION"), "1.0.1\n");
+      git(updRepo, ["add", "VERSION"]);
+      git(updRepo, ["commit", "-m", "bump"]);
+      git(updRepo, ["push"]);
+      git(updRepo, ["reset", "--hard", "HEAD~1"]);
+      const upd = runUpdate({ home: updHome, noCli: true, skipVerify: true, repoRoot: updRepo, sourceRoot: updRepo });
+      check("update snapshots stores, pulls, reinstalls and runs doctor", upd.ok === true && upd.pulled.ok === true && upd.install.version === "1.0.1" && Boolean(upd.snapshot) && existsSync(join(upd.snapshot, "memory", "memory.jsonl")) && existsSync(join(upd.snapshot, "context", "context.jsonl")) && upd.doctor.ok === true && upd.doctor.output.includes("doctor:") && readFileSync(join(updCanonical, "memory", "memory.jsonl"), "utf8").includes("Keep me"), JSON.stringify({ ok: upd.ok, pulled: upd.pulled, version: upd.install?.version, doctor: upd.doctor }));
+    }
   } catch (e) {
     problems.push("exception: " + (e.stack || e));
     console.error("install --check: FAIL exception", e);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-  if (!problems.length) console.log("install --check: ok - multi-harness install, managed instructions, MCP configs, idempotent re-run, uninstall fixtures pass");
+  if (!problems.length) console.log("install --check: ok - multi-harness install, managed instructions, MCP configs, memory priming, update, idempotent re-run and uninstall fixtures pass");
   return problems.length ? 1 : 0;
 }
 
@@ -333,6 +506,18 @@ function main(argv) {
     console.log(`uninstall: removed ${u.removed} item(s) under ${u.canonical}`);
     return 0;
   }
+  if (argv.includes("--update")) {
+    const r = runUpdate(opts);
+    console.log(`update: snapshot ${r.snapshot || "none (no memory/context yet)"}`);
+    console.log(`update: ${r.pulled.skipped ? "pull skipped (" + r.pulled.output + ")" : r.pulled.ok ? "pull ok" : "pull FAILED"}${r.repo ? " at " + r.repo : ""}`);
+    if (!r.pulled.ok) console.log(r.pulled.output);
+    if (r.install) {
+      console.log(`update: installed version ${r.install.version} from ${r.sourceRoot}`);
+      console.log(`update: placements: ${r.install.placed}; check-skills ${r.install.verifyOk === false ? "FAILED" : "ok"}`);
+    }
+    if (r.doctor) console.log(r.doctor.output);
+    return r.ok ? 0 : 1;
+  }
   const r = runInstall(opts);
   console.log(`install: version ${r.version}`);
   console.log(`install: canonical copy at ${r.canonical}`);
@@ -348,4 +533,4 @@ const isMain = process.argv[1] && import.meta.url === new URL(`file://${process.
 if (isMain || process.argv[1]?.endsWith("install.mjs")) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (e) { console.error("install: " + (e.stack || e)); process.exitCode = 1; }
 }
-export { runInstall, runUninstall, detectTargets };
+export { runInstall, runUninstall, runUpdate, detectTargets };

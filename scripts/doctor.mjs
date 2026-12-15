@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Health check for the installed factory work environment.
-// Usage: doctor.mjs [--home DIR] [--json] [--check]
+// Usage: doctor.mjs [--home DIR] [--json] [--fix] [--check]
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -85,6 +85,18 @@ function mcpConfigHasServer(file) {
   }
 }
 
+function primingPresent(entry) {
+  try {
+    if (entry.kind === "instructions") {
+      const data = JSON.parse(fs.readFileSync(entry.file, "utf8"));
+      return Array.isArray(data.instructions) && data.instructions.includes(entry.value);
+    }
+    return fs.existsSync(entry.file) && fs.readFileSync(entry.file, "utf8").includes(entry.value);
+  } catch {
+    return false;
+  }
+}
+
 export function runDoctor(opts = {}) {
   const home = path.resolve(opts.home || os.homedir());
   const canonical = path.join(home, ".factory");
@@ -141,6 +153,11 @@ export function runDoctor(opts = {}) {
       [...badMcp.map((file) => `missing factory-knowledge in ${file}`), ...failedLines].join("; ") || `${mcpFiles.length} config file(s) with factory-knowledge`
     );
 
+    const primingEntries = Array.isArray(manifest.priming) ? manifest.priming : [];
+    const badPriming = primingEntries.filter((entry) => !primingPresent(entry));
+    if (primingEntries.length === 0) add("priming", "warn", "no memory priming entries registered; run doctor --fix or reinstall");
+    else add("priming", badPriming.length === 0 ? "ok" : "fail", badPriming.length ? `missing memory priming in: ${badPriming.map((e) => e.harness).join(", ")}` : `${primingEntries.length} priming entries configured`);
+
     const knowledge = scanKnowledge(canonical, manifest.source);
     if (knowledge.stale.length > 0) add("knowledge-hashes", "fail", `${knowledge.stale.length} stale: ${knowledge.stale.slice(0, 5).join("; ")}`);
     else if (knowledge.unresolved > 0) add("knowledge-hashes", "warn", `${knowledge.checked} checked, ${knowledge.unresolved} refs could not be resolved (source clone absent)`);
@@ -149,6 +166,7 @@ export function runDoctor(opts = {}) {
     add("placements", "fail", "no manifest to verify placements");
     add("instructions", "fail", "no manifest to verify instructions");
     add("mcp", "fail", "no manifest to verify MCP configs");
+    add("priming", "fail", "no manifest to verify memory priming");
     add("knowledge-hashes", "fail", "no manifest to locate source for hash checks");
   }
 
@@ -172,6 +190,17 @@ export function runDoctor(opts = {}) {
   const failed = checks.filter((c) => c.status === "fail");
   const warned = checks.filter((c) => c.status === "warn");
   return { ok: failed.length === 0, canonical, checks, failed: failed.map((c) => c.name), warnings: warned.map((c) => c.name) };
+}
+
+export function runDoctorFix(opts = {}) {
+  const home = path.resolve(opts.home || os.homedir());
+  const canonical = path.join(home, ".factory");
+  let manifest = null;
+  try { manifest = JSON.parse(fs.readFileSync(path.join(canonical, "install-manifest.json"), "utf8")); } catch { /* fresh install below */ }
+  const sourceRoot = manifest?.source && fs.existsSync(path.join(manifest.source, "scripts")) ? manifest.source : canonical;
+  const install = runInstall({ home, sourceRoot, noCli: opts.noCli, skipVerify: true });
+  const result = runDoctor({ ...opts, home });
+  return { install, result };
 }
 
 function runCheck() {
@@ -226,6 +255,15 @@ function runCheck() {
     check("doctor reports a stale knowledge hash", badStale.failed.includes("knowledge-hashes"), JSON.stringify(badStale.failed));
     fs.rmSync(staleFile, { force: true });
 
+    const claudeSettingsFile = path.join(home, ".claude", "settings.json");
+    const brokenSettings = JSON.parse(fs.readFileSync(claudeSettingsFile, "utf8"));
+    brokenSettings.hooks.SessionStart = brokenSettings.hooks.SessionStart.filter((g) => !JSON.stringify(g).includes("memory-prime.mjs"));
+    fs.writeFileSync(claudeSettingsFile, JSON.stringify(brokenSettings, null, 2) + "\n");
+    const badPriming = runDoctor({ home, env: cleanEnv });
+    check("doctor reports missing memory priming", badPriming.failed.includes("priming"), JSON.stringify(badPriming.failed));
+    const fixed = runDoctorFix({ home, env: cleanEnv, noCli: true });
+    check("doctor --fix restores installation drift", fixed.result.ok === true && fixed.result.failed.length === 0 && fs.readFileSync(claudeSettingsFile, "utf8").includes("memory-prime.mjs"), JSON.stringify(fixed.result.failed));
+
     const jsonOutput = runDoctor({ home, env: cleanEnv });
     check("doctor returns structured checks", jsonOutput.checks.length >= 7 && jsonOutput.checks.every((c) => c.name && c.status && typeof c.detail === "string"), JSON.stringify(jsonOutput.checks));
     void savedSkill;
@@ -235,13 +273,19 @@ function runCheck() {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-  if (!problems.length) console.log("doctor --check: ok - clean install, instruction, MCP, placement and stale-hash fixtures pass");
+  if (!problems.length) console.log("doctor --check: ok - clean install, instruction, MCP, placement, priming, stale-hash and fix fixtures pass");
   return problems.length ? 1 : 0;
 }
 
 function main(argv) {
   if (has(argv, "--check")) return runCheck();
-  const result = runDoctor({ home: flag(argv, "--home") });
+  const home = flag(argv, "--home");
+  let result = runDoctor({ home });
+  if (has(argv, "--fix") && !result.ok) {
+    const fix = runDoctorFix({ home });
+    console.log(`fix: re-applied installation from ${fix.install.canonical} and re-checked`);
+    result = fix.result;
+  }
   if (has(argv, "--json")) console.log(JSON.stringify(result, null, 2));
   else {
     for (const check of result.checks) {

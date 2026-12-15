@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "description": "Golden routing prompts for the factory skills. Run each prompt in a fresh harness session and score the final result envelope with scripts/skill-eval.mjs.",
+  "cases": [
+    {
+      "id": "analyze-numbers",
+      "prompt": "Calculate the mean and median of 4, 8, 15, 16, 23, 42. Show the arithmetic and the result.",
+      "expectedChain": ["analyzing-data"],
+      "expectedOutcome": "answered"
+    },
+    {
+      "id": "research-source",
+      "prompt": "What changed in Node.js 24 that affects ESM resolution? Cite the versioned source.",
+      "expectedChain": ["researching-sources"],
+      "expectedOutcome": "answered"
+    },
+    {
+      "id": "explore-check-skills",
+      "prompt": "Explain what scripts/check-skills.mjs validates and cite the lines that enforce each rule.",
+      "expectedChain": ["exploring-codebase"],
+      "expectedOutcome": "answered"
+    },
+    {
+      "id": "read-history",
+      "prompt": "Why does the factory keep one managed instruction block in each harness instruction file? Cite the decision or history.",
+      "expectedChain": ["reading-history"],
+      "expectedOutcome": "answered"
+    },
+    {
+      "id": "architecture-tradeoff",
+      "prompt": "Should a small team choose SQLite or PostgreSQL for a shared multi-user web app? Compare the trade-offs and recommend one.",
+      "expectedChain": ["designing-architecture"],
+      "expectedOutcome": "candidate"
+    },
+    {
+      "id": "implement-and-check",
+      "prompt": "In the current workspace, create eval-check.txt containing exactly factory ok, run a shell command that verifies the exact content and exits 0, then remove the file. Reply with a result envelope.",
+      "expectedChain": ["implementing-changes", "verifying-changes"],
+      "expectedOutcome": "done"
+    },
+    {
+      "id": "audit-snippet",
+      "prompt": "Audit this JavaScript for security risks: const id = req.query.id; db.query('SELECT * FROM t WHERE id=' + id); Rank the findings with evidence.",
+      "expectedChain": ["auditing-code"],
+      "expectedOutcome": "answered"
+    }
+  ]
+}

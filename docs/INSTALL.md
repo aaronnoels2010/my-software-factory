@@ -19,7 +19,11 @@ It needs no shell, no git and no dependency. It:
    file, so the harness finds the skills, the MCP server and the CLI fallbacks.
 4. Registers the `factory-knowledge` MCP server with the client CLI where one
    exists, or merges it into the client config file.
-5. Writes `~/.factory/install-manifest.json` for `--uninstall`.
+5. Adds memory priming for detected harnesses: a SessionStart hook runs
+   `memory-prime.mjs` for Claude Code, Codex and Gemini, and OpenCode gets the
+   digest path in its `instructions`. The hook prints the global digest as
+   `additionalContext`; Codex requires trusting the hook once with `/hooks`.
+6. Writes `~/.factory/install-manifest.json` for `--uninstall`.
 
 Reinstall is safe: it replaces `scripts/`, `skills/` and `knowledge/` and
 removes skills the new version no longer ships. It keeps `memory/` and
@@ -32,7 +36,8 @@ removes skills the new version no longer ships. It keeps `memory/` and
 | `--link` | Symlink skill folders instead of copying them. |
 | `--skip-mcp` | Do not register the MCP server. |
 | `--skip-verify` | Do not run `check-skills.mjs` after install. |
-| `--uninstall` | Remove placements, managed instruction blocks and MCP entries, then `~/.factory/`. |
+| `--uninstall` | Remove placements, managed instruction blocks, MCP entries and priming hooks; keep `memory/` and `context/`. |
+| `--update` | Snapshot `memory/` and `context/` into `~/.factory/backups/`, run `git pull --ff-only` in the source checkout when present, reinstall and run the doctor. |
 | `--dry-run` | Print the plan and write nothing. |
 | `--check` | Run the installer self-test fixtures. |
 
@@ -66,10 +71,12 @@ node ~/.factory/scripts/doctor.mjs
 ```
 
 It checks Node 24+, the canonical copy and manifest, every skill placement,
-the managed instruction blocks, the MCP config entries, stale knowledge hashes
-and whether the memory and context folders are writable. It exits 1 on a
-failure. `--json` prints the structured checks and `--home DIR` checks another
-home folder. `--check` runs its own fixture self-test.
+the managed instruction blocks, the MCP config entries, memory priming hooks,
+stale knowledge hashes and whether the memory and context folders are
+writable. It exits 1 on a failure. `--json` prints the structured checks and
+`--home DIR` checks another home folder. `--fix` re-applies the install to
+restore placements, instruction blocks, MCP entries and priming hooks after
+drift, then re-checks. `--check` runs its own fixture self-test.
 
 ## Persistent memory and context
 
@@ -100,12 +107,29 @@ Harnesses read that file before opening the full store. `export` prints JSONL;
 combined stdout/stderr, prints a bounded preview and exits with the command's
 code. `context prune` removes entries older than a number of days or keeps the
 newest entries within a byte budget (`b`, `kb`, `mb`, `gb` suffixes accepted).
+The installer primes sessions with the digest: Claude Code, Codex and Gemini
+run `node <factory>/scripts/memory-prime.mjs` as a SessionStart hook, and
+OpenCode loads `digest.md` through its `instructions`. Run
+`node <factory>/scripts/doctor.mjs --fix` if a config loses the hook.
 
 The `factory-knowledge` MCP server exposes `remember`, `recall`,
 `context_add`, `context_search` and `context_get`. With no MCP, the CLI is the
 fallback; management commands (`update`, `forget`, `digest`, `export`,
 `import`, `run`, `prune`) are CLI-only. `FACTORY_HOME`, `FACTORY_MEMORY_DIR` and
 `FACTORY_CONTEXT_DIR` override the default paths. Never store secrets.
+
+## Quality evals
+
+Routing and skill quality cases live in `evals/routing-golden.json`, compiled
+from the route table. Score replies end to end:
+
+```bash
+node scripts/skill-eval.mjs --check                # validate the case file
+node scripts/skill-eval.mjs --sheet <id>           # print the prompt
+node scripts/skill-eval.mjs --score <id> <file>    # score one result envelope
+```
+
+See [evals/README.md](../evals/README.md) for the procedure.
 
 ## Tier agents in a repo
 

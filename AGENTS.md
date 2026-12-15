@@ -79,9 +79,23 @@ re-derive anything about this repo.
   CLI when MCP is absent; management commands (`update`, `forget`, `digest`,
   `export`, `import`, `run`, `prune`) are CLI-only.
 - Check the installed copy, harness folders, instruction blocks, MCP configs,
-  knowledge hashes and stores with `node ~/.factory/scripts/doctor.mjs` (or
-  `node scripts/doctor.mjs` in a clone).
+  memory priming, knowledge hashes and stores with
+  `node ~/.factory/scripts/doctor.mjs` (or `node scripts/doctor.mjs` in a
+  clone). `--fix` re-applies the install when config drift is found.
+- The installer adds a SessionStart digest hook (`memory-prime.mjs`) for
+  Claude Code, Codex and Gemini and registers the digest in OpenCode's
+  `instructions`; trust the Codex hook once with `/hooks`.
+- Update an installed copy with `node ~/.factory/scripts/install.mjs --update`:
+  it snapshots `memory/` and `context/`, runs `git pull --ff-only` in the
+  source checkout, reinstalls and runs the doctor.
 - Never store secrets in memory, context or knowledge files.
+
+## Evals
+
+Routing quality is checked against `evals/routing-golden.json` with
+`node scripts/skill-eval.mjs --check`, `--sheet <id>` and
+`--score <id> <file>`. Add a case when a route row or skill changes. See
+`evals/README.md`.
 
 ## Result block
 

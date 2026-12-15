@@ -12,6 +12,7 @@ What this repo is: a portable work environment and harness-neutral skill library
 | repo-map | the scanner, the config and the facet pages | `scripts/repo-map-scan.mjs:1` | modules/repo-map.md |
 | tier-agents | T1/T2/T3 model IDs and the generated agent files | `scripts/agents.mjs:1` | `scripts/tiers.json` (no page yet) |
 | report-contract | the result envelope, its schema and checker | `scripts/check-report.mjs:1` | modules/report-contract.md |
+| evals | routing and skill quality benchmark cases | `evals/README.md:1` | `evals/` (no page yet) |
 
 ## Flows
 
@@ -30,6 +31,6 @@ None yet. A flow page is written on the second ask of the same question. See `qu
 
 ## Not here
 
-No build system and no tests. Nothing in this repo runs in production; the
-skills are instructions, and the Node scripts and the one shell script are the
-only executable code.
+No build system. The Node scripts carry their own `--check` fixtures and
+`evals/` holds routing benchmark cases; nothing runs in production, and the
+skills are instructions.

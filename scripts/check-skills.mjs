@@ -67,6 +67,10 @@ for (const dir of dirs) {
   const bodyLines = rest.split("\n").length;
   if (bodyLines > 500) problems.push(`${at}: body is ${bodyLines} lines, keep it under 500`);
 
+  const related = rest.match(/^## Related\s*\n([\s\S]*?)(?=\n## |$)/m);
+  if (!related) problems.push(`${at}: missing ## Related section`);
+  else if (!/\]\([^)]+\.md(?:#[^)]*)?\)/.test(related[1])) problems.push(`${at}: ## Related has no link to another skill`);
+
   if (/\\[A-Za-z0-9_]/.test(rest)) problems.push(`${at}: Windows-style path found, use forward slashes`);
 
   for (const md of mdFiles(join(skillsDir, dir))) {
@@ -81,17 +85,27 @@ for (const dir of dirs) {
   }
 }
 
-const agentsPath = join(root, "AGENTS.md");
-if (existsSync(agentsPath)) {
-  const agents = readFileSync(agentsPath, "utf8");
-  const listed = new Set(
-    [...agents.matchAll(/\]\(skills\/([^/)]+)\/SKILL\.md\)/g)].map((m) => m[1])
-  );
-  for (const name of dirs) if (!listed.has(name)) problems.push(`AGENTS.md: no row for skill "${name}"`);
-  for (const name of listed) {
-    if (!dirs.includes(name)) problems.push(`AGENTS.md: row for "${name}" but skills/${name} does not exist`);
+function checkCatalogue(label, file, pattern, unique = false) {
+  if (!existsSync(file)) {
+    problems.push(`${label}: missing`);
+    return;
+  }
+  const counts = new Map();
+  for (const [, name] of readFileSync(file, "utf8").matchAll(pattern)) {
+    counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  for (const name of dirs) if (!counts.has(name)) problems.push(`${label}: no entry for skill "${name}"`);
+  for (const [name, n] of counts) {
+    if (!dirs.includes(name)) problems.push(`${label}: entry for "${name}" but skills/${name} does not exist`);
+    else if (unique && n > 1) problems.push(`${label}: ${n} entries for skill "${name}"`);
   }
 }
+
+checkCatalogue("AGENTS.md", join(root, "AGENTS.md"), /\]\(skills\/([^/)]+)\/SKILL\.md\)/g);
+checkCatalogue("skills/README.md", join(skillsDir, "README.md"), /\]\(([a-z0-9-]+)\/SKILL\.md\)/g, true);
+
+const routePath = join(skillsDir, "triaging-requests", "references", "route-table.md");
+checkCatalogue("route-table.md", routePath, /\]\(\.\.\/\.\.\/([a-z0-9-]+)\/SKILL\.md\)/g);
 
 if (problems.length) {
   console.error(`check-skills: ${problems.length} problem(s)`);

@@ -35,8 +35,9 @@ Resolve `<factory>` first: `FACTORY_ROOT`, then `~/.factory` (`%USERPROFILE%\.fa
 The check exits non-zero on a protocol, search, hash, alias or store failure. Read the
 first `FAIL` line. Install Node 24 only when `node --version` is below 24.
 `doctor.mjs` checks the canonical copy, harness skill folders, instruction
-blocks, MCP config entries, knowledge hashes and store writability; use
-`--json` for structured output.
+blocks, MCP config entries, memory priming hooks, knowledge hashes and store
+writability; use `--json` for structured output and `--fix` to re-apply the
+install after config drift.
 
 `node <clone>/scripts/install.mjs` registers the server for every detected
 harness and writes the same config this skill describes.
@@ -124,7 +125,11 @@ this entry directly. For another client, use its own add command or config file 
   `digest`, `export` and `import --file`; `context.mjs run -- <command>` stores
   full command output and `context.mjs prune --older-than 30d` or
   `--max-bytes 10mb` trims it. The global memory digest lives at
-  `<factory>/memory/digest.md` and refreshes on every memory change.
+  `<factory>/memory/digest.md` and refreshes on every memory change. The
+  installer primes sessions with it: SessionStart hooks for Claude Code, Codex
+  and Gemini call `scripts/memory-prime.mjs`, and OpenCode loads the digest
+  through its `instructions`. If the digest is not in context, run
+  `node <factory>/scripts/doctor.mjs --fix` or read the digest file directly.
 - Never store secrets in memory, context or knowledge files.
 
 ## 5. Failures
@@ -138,6 +143,7 @@ this entry directly. For another client, use its own add command or config file 
 | `--check` fails on Node | Node is older than 24 | Install Node 24 |
 | OpenCode list shows nothing | No session in this folder has used the server yet | Start a session and call `map` |
 | Tools appear, then stop | The script path moved | Update the absolute path |
+| Digest not injected at session start | Priming hook missing or untrusted, or the harness does not support hooks | Run `doctor.mjs --fix`; on Codex trust the hook with `/hooks`; otherwise read `<factory>/memory/digest.md` |
 
 A valid project can have zero skills, zero runs, or no search hits. Empty
 results alone do not indicate a failure.

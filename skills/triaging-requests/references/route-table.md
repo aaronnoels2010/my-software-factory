@@ -8,6 +8,10 @@ becomes a row.
 
 | The request sounds like | Chain | Tier | Outcome |
 | --- | --- | --- | --- |
+| any new request, no plan yet, where do I start | [triaging-requests](../../triaging-requests/SKILL.md) | T1 | classified chain, tier and outcome |
+| map this repo, repo map missing or stale | [mapping-repos](../../mapping-repos/SKILL.md) | T1 | repo map with verified Basis hashes |
+| where is code in the repo map, query the map | [navigating-repos](../../navigating-repos/SKILL.md) | T1 | answer with `path:line` from the map |
+| install the knowledge server, MCP tools missing | [installing-knowledge-mcp](../../installing-knowledge-mcp/SKILL.md) | T1 | server configured and `doctor` ok |
 | analyze this data, summarize this CSV, chart these numbers | [analyzing-data](../../analyzing-data/SKILL.md) | T1 | answer with computed result and check |
 | write an email, status update, announcement, rewrite this text | [writing-communication](../../writing-communication/SKILL.md) | T1 | draft with audience, purpose and open items |
 | prepare a meeting, meeting notes, agenda, action items | [running-meetings](../../running-meetings/SKILL.md) | T1 | agenda or notes with owners and dates |

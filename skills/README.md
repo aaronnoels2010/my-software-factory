@@ -10,7 +10,7 @@ https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices
 
 ```text
 knowledge/     workspace memory, see the section below
-scripts/       check-skills.mjs, check-report.mjs, report-schema.json, agents.mjs, tiers.json, install.mjs, link-skills.sh, knowledge-mcp.mjs, workspace-store.mjs, memory.mjs, context.mjs, repo-map-scan.mjs
+scripts/       check-skills.mjs, check-report.mjs, report-schema.json, skill-eval.mjs, agents.mjs, tiers.json, install.mjs, doctor.mjs, memory-prime.mjs, link-skills.sh, knowledge-mcp.mjs, workspace-store.mjs, memory.mjs, context.mjs, repo-map-scan.mjs
 skills/        one folder per skill
 ```
 
@@ -75,13 +75,16 @@ Folders that start with `_` are templates and are never linked.
    Delete every sentence that explains what a PDF is, why the skill exists, or
    how a library works.
 5. **References** point one level deep. A skill names its sibling skills in
-   `## Related`, never a chain of files.
+   `## Related`, never a chain of files; `## Related` needs at least one link.
 6. **Standards.** A skill that emits a document names the standard and its
    version (MADR, Standard Readme, Keep a Changelog, Google design doc, Google
    SRE playbook, OpenAPI) and points at the skeleton in
    `writing-docs/references/templates.md`. Invent no structure.
 7. **No time-sensitive text** ("before August 2025"), no Windows paths, one
    default option plus an escape hatch.
+8. **Catalogue.** Every skill is listed in this README, `AGENTS.md` and
+   `triaging-requests/references/route-table.md` (the route table is unique),
+   with no unknown entries.
 
 ## Result envelope
 
