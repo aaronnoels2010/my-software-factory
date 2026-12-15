@@ -54,6 +54,15 @@ missing capability is one line in `knowledge/gaps.md`. A repo fact for the next
 session is one line in `knowledge/journal.md`. Read `knowledge/MAP.md` before you
 re-derive anything about this repo.
 
+## Result block
+
+Every reply ends with the result block from `scripts/report-schema.json`:
+`Outcome`, `Chain`, `Tiers used`, `Evidence`, `Changed`, `Docs impact`,
+`Assumed`, `Blocked`, `Not verified`, `Learned`. Outcome is `done`, `blocked`,
+`candidate` or `answered`. Run `node scripts/check-report.mjs <file>` on the
+block before you ship the reply. The template and rules are in
+`skills/orchestrating-factory/references/result-envelope.md`.
+
 ## Skills
 
 Read a skill file before you do that job. Do not guess its steps.

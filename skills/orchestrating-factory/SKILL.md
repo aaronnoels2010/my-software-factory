@@ -104,6 +104,8 @@ level, or a third failed check.
    `ship` or `ship with notes`. A `block` verdict means not done.
 4. One docs-impact line: the documents you updated, or `none` and why.
 5. Anything you did not run is listed as `Not verified`.
+6. The reply ends with the result envelope, and
+   `node <factory>/scripts/check-report.mjs` passes on it.
 
 A decision that needs an owner (requirements, architecture, prototype pick)
 ends `candidate`, never `done`. See `knowledge/delegation.md`.
@@ -122,7 +124,9 @@ request. After the job:
 
 ## Report
 
-End with this block, in the reply and, in unattended mode, in `RUN.md`:
+End with this block, in the reply and, in unattended mode, in `RUN.md`. It is
+the result envelope; the schema is `scripts/report-schema.json` and the rules
+are in [result-envelope.md](references/result-envelope.md).
 
 ```text
 Outcome:       done | blocked | candidate
@@ -136,6 +140,11 @@ Blocked:       <item -> what would unblock> | none
 Not verified:  <what did not run>
 Learned:       <route row, gap or journal line> | none
 ```
+
+Validate the block before you ship it:
+`node <factory>/scripts/check-report.mjs <file>`, or pipe the block on stdin.
+`done` needs `-> exit 0` in Evidence; `blocked` needs a Blocked item other
+than `none`.
 
 ## Related
 

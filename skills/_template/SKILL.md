@@ -26,6 +26,8 @@ FIELD:
 FIELD:
 ```
 
+Every reply also ends with the result envelope in `scripts/report-schema.json`.
+
 ## Related
 
 - [other-skill](../other-skill/SKILL.md) <why it runs before or after this one>

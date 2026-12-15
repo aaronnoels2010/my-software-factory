@@ -52,6 +52,10 @@ Assumed:    <decision | reversible: yes|no> | none
 Blocked:    <item | what would unblock> | none
 ```
 
+That block starts a job. Every reply ends with the result envelope in
+`scripts/report-schema.json`. A question ends `Outcome: answered` with the file
+and line in Evidence.
+
 ## Related
 
 - [scoping-tasks](../scoping-tasks/SKILL.md) runs when the deliverable cannot be named.

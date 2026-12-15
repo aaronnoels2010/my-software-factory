@@ -1,0 +1,71 @@
+{
+  "name": "factory-result",
+  "version": 1,
+  "description": "The result envelope every factory reply ends with. scripts/check-report.mjs validates one envelope against this schema.",
+  "fields": [
+    {
+      "label": "Outcome",
+      "required": true,
+      "values": ["done", "blocked", "candidate", "answered"],
+      "description": "done: the exit test passed. blocked: a named item stops the work. candidate: an owner must decide. answered: a question got evidence."
+    },
+    {
+      "label": "Chain",
+      "required": true,
+      "pattern": "^[a-z0-9-]+( -> [a-z0-9-]+)*$",
+      "skills": true,
+      "description": "Skill names separated by ->, in run order. Each name must exist under skills/."
+    },
+    {
+      "label": "Tiers used",
+      "required": true,
+      "pattern": "T[123]",
+      "description": "The tier, agent and retries of each slice, for example T2/factory-t2, 0 retries."
+    },
+    {
+      "label": "Evidence",
+      "required": true,
+      "description": "The check the orchestrator ran and its exit code: <command> -> exit <n>. A question cites path:line."
+    },
+    {
+      "label": "Changed",
+      "required": true,
+      "description": "The paths the slices owned, or none."
+    },
+    {
+      "label": "Docs impact",
+      "required": true,
+      "description": "The documents updated, or none and why."
+    },
+    {
+      "label": "Assumed",
+      "required": true,
+      "description": "The decisions taken without a person, or none."
+    },
+    {
+      "label": "Blocked",
+      "required": true,
+      "description": "The item that stops the work and what would unblock it, or none."
+    },
+    {
+      "label": "Not verified",
+      "required": true,
+      "description": "What did not run, or none."
+    },
+    {
+      "label": "Learned",
+      "required": true,
+      "description": "A route row, gap or journal line, or none."
+    }
+  ],
+  "rules": [
+    {
+      "when": { "Outcome": "done" },
+      "require": { "Evidence": "->\\s*exit\\s*0" }
+    },
+    {
+      "when": { "Outcome": "blocked" },
+      "forbid": { "Blocked": "^none$" }
+    }
+  ]
+}

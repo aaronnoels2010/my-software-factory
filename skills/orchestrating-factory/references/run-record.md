@@ -34,5 +34,5 @@ A `running` row with no evidence after a crash is read as failed.
 
 ## Report
 
-<the Report block from orchestrating-factory>
+<the result envelope from [result-envelope.md](result-envelope.md); it passes `scripts/check-report.mjs`>
 ```

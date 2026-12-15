@@ -10,7 +10,7 @@ https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices
 
 ```text
 knowledge/     workspace memory, see the section below
-scripts/       check-skills.mjs, agents.mjs, tiers.json, install.mjs, link-skills.sh, knowledge-mcp.mjs, repo-map-scan.mjs
+scripts/       check-skills.mjs, check-report.mjs, report-schema.json, agents.mjs, tiers.json, install.mjs, link-skills.sh, knowledge-mcp.mjs, repo-map-scan.mjs
 skills/        one folder per skill
 ```
 
@@ -39,6 +39,15 @@ Folders that start with `_` are templates and are never linked.
    `writing-docs/references/templates.md`. Invent no structure.
 7. **No time-sensitive text** ("before August 2025"), no Windows paths, one
    default option plus an escape hatch.
+
+## Result envelope
+
+Every reply ends with the result envelope in `scripts/report-schema.json`. It
+holds ten fields: `Outcome`, `Chain`, `Tiers used`, `Evidence`, `Changed`,
+`Docs impact`, `Assumed`, `Blocked`, `Not verified` and `Learned`. Check it with
+`node scripts/check-report.mjs <file>` or on stdin; `--check` runs the
+self-test. The template and rules are in
+`skills/orchestrating-factory/references/result-envelope.md`.
 
 ## Frontmatter
 
