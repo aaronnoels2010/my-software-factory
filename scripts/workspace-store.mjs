@@ -45,6 +45,16 @@ function clip(text, max) {
 function memoryPath(env) {
   return path.join(memoryDir(env), "memory.jsonl");
 }
+function memoryDigestPath(env) {
+  return path.join(memoryDir(env), "digest.md");
+}
+function writeMemoryFile(env, entries) {
+  fs.mkdirSync(memoryDir(env), { recursive: true });
+  const file = memoryPath(env);
+  const tmp = file + ".tmp-" + process.pid;
+  fs.writeFileSync(tmp, entries.map((e) => JSON.stringify(e)).join("\n") + (entries.length ? "\n" : ""));
+  fs.renameSync(tmp, file);
+}
 function readMemoryFile(env) {
   const file = memoryPath(env);
   if (!fs.existsSync(file)) return [];
@@ -63,6 +73,34 @@ function readMemoryFile(env) {
 export function memoryId(scope, text, project) {
   const key = `${scope}\u0000${scope === "project" ? project : ""}\u0000${text.toLowerCase().replace(/\s+/g, " ").trim()}`;
   return "m-" + crypto.createHash("sha256").update(key).digest("hex").slice(0, 12);
+}
+
+export function digestMemory(opts = {}) {
+  const env = opts.env || process.env;
+  const entries = readMemoryFile(env).filter((entry) => entry.scope === "global");
+  const rank = { preference: 0, decision: 1, fact: 2, learning: 3, note: 4 };
+  entries.sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || String(a.createdAt).localeCompare(String(b.createdAt)));
+  const lines = [
+    "# Memory digest",
+    "",
+    `Generated: ${new Date().toISOString()}`,
+    "Global durable memory. Project memory is recalled on demand.",
+    "",
+  ];
+  for (const entry of entries) {
+    const tags = entry.tags && entry.tags.length ? ` (#${entry.tags.join(" #")})` : "";
+    lines.push(`- [${entry.kind}] ${entry.text}${tags}`);
+  }
+  if (entries.length === 0) lines.push("- (none yet)");
+  let text = lines.join("\n");
+  const max = opts.maxChars || 6000;
+  if (text.length > max) text = text.slice(0, max - 45) + "\n- (digest truncated; use recall for the rest)";
+  const file = memoryDigestPath(env);
+  fs.mkdirSync(memoryDir(env), { recursive: true });
+  const tmp = file + ".tmp-" + process.pid;
+  fs.writeFileSync(tmp, text + "\n");
+  fs.renameSync(tmp, file);
+  return { path: file, count: entries.length, text };
 }
 
 export function remember(input = {}, opts = {}) {
@@ -93,7 +131,119 @@ export function remember(input = {}, opts = {}) {
   };
   fs.mkdirSync(memoryDir(env), { recursive: true });
   fs.appendFileSync(memoryPath(env), JSON.stringify(entry) + "\n");
+  digestMemory({ env });
   return { ...entry, duplicate: false };
+}
+
+export function forgetMemory(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const id = typeof input === "string" ? input : input.id;
+  if (typeof id !== "string" || !id) throw new Error('"id" is required');
+  const entries = readMemoryFile(env);
+  const next = entries.filter((entry) => entry.id !== id);
+  if (next.length === entries.length) throw new Error(`memory not found: ${id}`);
+  writeMemoryFile(env, next);
+  digestMemory({ env });
+  return { removed: id, remaining: next.length };
+}
+
+export function updateMemory(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const id = typeof input.id === "string" ? input.id : "";
+  if (!id) throw new Error('"id" is required');
+  const entries = readMemoryFile(env);
+  const idx = entries.findIndex((entry) => entry.id === id);
+  if (idx < 0) throw new Error(`memory not found: ${id}`);
+  const cur = entries[idx];
+  const fields = ["text", "kind", "scope", "tags", "source"];
+  if (!fields.some((f) => input[f] !== undefined)) throw new Error("no fields to update");
+  const text = input.text === undefined ? cur.text : typeof input.text === "string" ? input.text.trim() : "";
+  if (!text) throw new Error('"text" must be a non-empty string');
+  if (text.length > MAX_MEMORY_CHARS) throw new Error(`"text" is ${text.length} chars, max ${MAX_MEMORY_CHARS}`);
+  const kind = input.kind === undefined ? cur.kind : input.kind;
+  if (!MEMORY_KINDS.includes(kind)) throw new Error(`"kind" must be one of ${MEMORY_KINDS.join(", ")}`);
+  const scope = input.scope === undefined ? cur.scope : input.scope;
+  if (!MEMORY_SCOPES.includes(scope)) throw new Error(`"scope" must be one of ${MEMORY_SCOPES.join(", ")}`);
+  const project = scope === "project" ? path.resolve(opts.project || input.project || cur.project || process.cwd()) : undefined;
+  const tags = input.tags === undefined ? cur.tags || [] : (Array.isArray(input.tags) ? input.tags : String(input.tags).split(","))
+    .map((t) => String(t).trim().toLowerCase())
+    .filter(Boolean);
+  const newId = memoryId(scope, text, project);
+  if (newId !== id && entries.some((entry, i) => i !== idx && entry.id === newId)) {
+    throw new Error(`update would collide with existing memory ${newId}`);
+  }
+  const next = {
+    ...cur,
+    id: newId,
+    kind,
+    scope,
+    text,
+    tags: [...new Set(tags)],
+    source: input.source === undefined ? cur.source : input.source,
+    updatedAt: new Date().toISOString(),
+  };
+  if (scope === "project") next.project = project;
+  else delete next.project;
+  entries[idx] = next;
+  writeMemoryFile(env, entries);
+  digestMemory({ env });
+  return { ...next, previousId: id };
+}
+
+export function exportMemory(opts = {}) {
+  const env = opts.env || process.env;
+  const entries = readMemoryFile(env);
+  return { count: entries.length, jsonl: entries.map((entry) => JSON.stringify(entry)).join("\n") + (entries.length ? "\n" : "") };
+}
+
+export function importMemory(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const text = typeof input === "string" ? input : typeof input.jsonl === "string" ? input.jsonl : "";
+  if (!text.trim()) throw new Error("import is empty");
+  const lines = text.split(/\r?\n/).filter((line) => line.trim());
+  const entries = readMemoryFile(env);
+  const seen = new Set(entries.map((entry) => entry.id));
+  let added = 0;
+  let skipped = 0;
+  lines.forEach((line, i) => {
+    let raw;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      throw new Error(`invalid import line ${i + 1}: not JSON`);
+    }
+    if (!raw || typeof raw.text !== "string" || !raw.text.trim()) throw new Error(`invalid import line ${i + 1}: missing text`);
+    const scope = MEMORY_SCOPES.includes(raw.scope) ? raw.scope : "global";
+    const kind = MEMORY_KINDS.includes(raw.kind) ? raw.kind : "note";
+    const project = scope === "project" ? raw.project || path.resolve(opts.project || process.cwd()) : undefined;
+    const normalized = raw.text.trim();
+    if (normalized.length > MAX_MEMORY_CHARS) throw new Error(`invalid import line ${i + 1}: text is too long`);
+    const id = memoryId(scope, normalized, project);
+    if (seen.has(id)) {
+      skipped++;
+      return;
+    }
+    const tags = (Array.isArray(raw.tags) ? raw.tags : []).map((t) => String(t).trim().toLowerCase()).filter(Boolean);
+    const entry = {
+      id,
+      createdAt: raw.createdAt || new Date().toISOString(),
+      kind,
+      scope,
+      ...(scope === "project" ? { project } : {}),
+      text: normalized,
+      tags: [...new Set(tags)],
+      source: raw.source || "import",
+      ...(raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
+    };
+    seen.add(id);
+    entries.push(entry);
+    added++;
+  });
+  if (added > 0) {
+    writeMemoryFile(env, entries);
+    digestMemory({ env });
+  }
+  return { added, skipped, total: lines.length };
 }
 
 export function recall(input = {}, opts = {}) {
@@ -306,6 +456,60 @@ export function listContext(opts = {}) {
   }
   entries.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   return { entries: entries.slice(0, limit) };
+}
+
+export function pruneContext(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const olderThanDays = input.olderThanDays;
+  const maxBytes = input.maxBytes;
+  if (olderThanDays === undefined && maxBytes === undefined) throw new Error("either olderThanDays or maxBytes is required");
+  if (olderThanDays !== undefined && (typeof olderThanDays !== "number" || !Number.isFinite(olderThanDays) || olderThanDays < 0)) throw new Error('"olderThanDays" must be a number of at least 0');
+  if (maxBytes !== undefined && (!Number.isInteger(maxBytes) || maxBytes < 0)) throw new Error('"maxBytes" must be an integer of at least 0');
+  const dir = contextDir(env);
+  if (!fs.existsSync(dir)) return { removed: 0, kept: 0, bytesFreed: 0, keptBytes: 0 };
+  const all = [];
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    const file = path.join(dir, name);
+    try {
+      const entry = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (entry && typeof entry.id === "string" && typeof entry.text === "string") {
+        all.push({ file, bytes: typeof entry.bytes === "number" ? entry.bytes : Buffer.byteLength(entry.text), ts: Date.parse(entry.createdAt) });
+      }
+    } catch {
+      // Ignore a corrupt entry.
+    }
+  }
+  let keep = all.slice();
+  if (olderThanDays !== undefined) {
+    const cutoff = Date.now() - olderThanDays * 86400000;
+    keep = keep.filter((entry) => Number.isFinite(entry.ts) && entry.ts >= cutoff);
+  }
+  if (maxBytes !== undefined) {
+    keep.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const chosen = [];
+    let used = 0;
+    for (const entry of keep) {
+      if (used + entry.bytes <= maxBytes) {
+        chosen.push(entry);
+        used += entry.bytes;
+      }
+    }
+    keep = chosen;
+  }
+  const keepSet = new Set(keep.map((entry) => entry.file));
+  let removed = 0;
+  let bytesFreed = 0;
+  let keptBytes = 0;
+  for (const entry of all) {
+    if (keepSet.has(entry.file)) keptBytes += entry.bytes;
+    else {
+      fs.unlinkSync(entry.file);
+      removed++;
+      bytesFreed += entry.bytes;
+    }
+  }
+  return { removed, kept: keep.length, bytesFreed, keptBytes };
 }
 
 export function readMemoryRaw(env = process.env) {

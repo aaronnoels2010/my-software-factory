@@ -51,8 +51,9 @@ function bootstrapText(canonical) {
     "Use the `factory-knowledge` MCP server when it is available: `map`, `search`, `recall`, `remember`, `context_add`, `context_search`, `context_get`.",
     "If the MCP tools are missing, use the shell fallbacks:",
     `- \`node ${root}/scripts/agents.mjs resolve\` routes a request to skills`,
-    `- \`node ${root}/scripts/memory.mjs recall\` and \`remember\` keep durable memory`,
-    `- \`node ${root}/scripts/context.mjs add\` and \`search\` keep long output out of context`,
+    `- \`node ${root}/scripts/memory.mjs recall\`, \`remember\`, \`update\`, \`forget\`, \`digest\` keep durable memory; \`${root}/memory/digest.md\` is the synced global digest`,
+    `- \`node ${root}/scripts/context.mjs add\`, \`search\`, \`run\`, \`prune\` keep long output out of context`,
+    `- \`node ${root}/scripts/doctor.mjs\` checks the installed copy, harnesses, MCP configs and stores`,
     `- Every reply ends with the result envelope in \`scripts/report-schema.json\`; validate it with \`node ${root}/scripts/check-report.mjs\`.`,
     `- \`${root}/knowledge/MAP.md\` is the repo map fallback`,
     "Never store secrets in memory, context or knowledge files.",
@@ -283,9 +284,9 @@ function runFixtures() {
     const custom = join(root, "custom-skills");
     const r1 = runInstall({ home, skillsDir: custom, noCli: true, skipVerify: true });
     check("install places skills for detected harnesses and a custom skills dir", r1.placed > 0 && existsSync(join(home, ".claude", "skills", "triaging-requests", "SKILL.md")) && existsSync(join(home, ".agents", "skills", "triaging-requests", "SKILL.md")) && existsSync(join(custom, "triaging-requests", "SKILL.md")), JSON.stringify(r1.targets));
-    check("install adds a managed instruction block and keeps user content", readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("Keep this.") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes(BOOTSTRAP_START) && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("factory-knowledge") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("result envelope"), "claude block");
+    check("install adds a managed instruction block and keeps user content", readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("Keep this.") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes(BOOTSTRAP_START) && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("factory-knowledge") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("result envelope") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("digest.md") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("doctor.mjs"), "claude block");
     check("install registers json and toml harness MCP configs", existsSync(join(home, ".cursor", "mcp.json")) && readFileSync(join(home, ".codex", "config.toml"), "utf8").includes("[mcp_servers.factory-knowledge]") && readFileSync(join(home, ".codex", "config.toml"), "utf8").includes("model = \"x\"") && JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8")).mcp.servers["factory-knowledge"].protocol === "legacy", "mcp configs");
-    check("install writes canonical copy and manifest", existsSync(join(r1.canonical, "scripts", "agents.mjs")) && existsSync(join(r1.canonical, "scripts", "install.mjs")) && existsSync(join(r1.canonical, "skills", "triaging-requests", "SKILL.md")) && existsSync(join(home, ".factory", "install-manifest.json")), r1.canonical);
+    check("install writes canonical copy and manifest", existsSync(join(r1.canonical, "scripts", "agents.mjs")) && existsSync(join(r1.canonical, "scripts", "install.mjs")) && existsSync(join(r1.canonical, "scripts", "doctor.mjs")) && existsSync(join(r1.canonical, "skills", "triaging-requests", "SKILL.md")) && existsSync(join(home, ".factory", "install-manifest.json")), r1.canonical);
     const oldSkill = join(home, ".claude", "skills", "old-skill");
     mkdirSync(oldSkill, { recursive: true });
     writeFileSync(join(r1.canonical, "scripts", "old-runner.mjs"), "");

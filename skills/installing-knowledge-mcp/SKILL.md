@@ -27,12 +27,16 @@ Track this checklist:
 ```bash
 node --version                                  # 24 or later
 node <factory>/scripts/knowledge-mcp.mjs --check
+node <factory>/scripts/doctor.mjs               # full install health check
 ```
 
 Resolve `<factory>` first: `FACTORY_ROOT`, then `~/.factory` (`%USERPROFILE%\.factory` on Windows), then the clone.
 
 The check exits non-zero on a protocol, search, hash, alias or store failure. Read the
 first `FAIL` line. Install Node 24 only when `node --version` is below 24.
+`doctor.mjs` checks the canonical copy, harness skill folders, instruction
+blocks, MCP config entries, knowledge hashes and store writability; use
+`--json` for structured output.
 
 `node <clone>/scripts/install.mjs` registers the server for every detected
 harness and writes the same config this skill describes.
@@ -116,6 +120,11 @@ this entry directly. For another client, use its own add command or config file 
   `context_search` and `context_get` keep long text out of the context window.
   When the MCP tools are missing, use the shell fallbacks `node <factory>/scripts/memory.mjs`
   and `node <factory>/scripts/context.mjs`.
+- The CLI also manages the stores: `memory.mjs update <id>`, `forget <id>`,
+  `digest`, `export` and `import --file`; `context.mjs run -- <command>` stores
+  full command output and `context.mjs prune --older-than 30d` or
+  `--max-bytes 10mb` trims it. The global memory digest lives at
+  `<factory>/memory/digest.md` and refreshes on every memory change.
 - Never store secrets in memory, context or knowledge files.
 
 ## 5. Failures

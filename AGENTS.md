@@ -63,12 +63,24 @@ re-derive anything about this repo.
 ## Memory and context
 
 - Durable facts across sessions and agents go in the memory store:
-  `remember` and `recall`, or `node scripts/memory.mjs`.
+  `remember` and `recall`, or `node scripts/memory.mjs`. Correct an entry with
+  `update`, remove one with `forget`, and read the short global digest at
+  `~/.factory/memory/digest.md`; it refreshes on every memory change. Sync a
+  machine with `memory.mjs export` and `memory.mjs import` (merge by id,
+  duplicates skipped).
 - Long output stays out of the context window: store it with `context_add`,
   then read a bounded range with `context_search` and `context_get`, or
-  `node scripts/context.mjs`.
-- Both are MCP tools on `factory-knowledge`, and both fall back to the CLI when
-  MCP is absent.
+  `node scripts/context.mjs`. For command output use
+  `context.mjs run -- <command>`: it stores the full output, prints a bounded
+  summary and keeps the command's exit code. Clean up old entries with
+  `context.mjs prune --older-than 30d` or `--max-bytes 10mb`.
+- Both are MCP tools on `factory-knowledge` (`remember`, `recall`,
+  `context_add`, `context_search`, `context_get`), and both fall back to the
+  CLI when MCP is absent; management commands (`update`, `forget`, `digest`,
+  `export`, `import`, `run`, `prune`) are CLI-only.
+- Check the installed copy, harness folders, instruction blocks, MCP configs,
+  knowledge hashes and stores with `node ~/.factory/scripts/doctor.mjs` (or
+  `node scripts/doctor.mjs` in a clone).
 - Never store secrets in memory, context or knowledge files.
 
 ## Result block

@@ -5,7 +5,7 @@ What this repo is: a portable work environment and harness-neutral skill library
 | Module | Owns | Entry point | Page |
 | --- | --- | --- | --- |
 | skill-library | `skills/*/SKILL.md`, the contract | `skills/README.md:1` | modules/skill-library.md |
-| harness-linking | symlinks into each harness | `scripts/link-skills.sh:1` | modules/harness-linking.md |
+| harness-linking | symlinks, installer and health check for each harness | `scripts/link-skills.sh:1` | modules/harness-linking.md |
 | validator | the rules a skill must pass | `scripts/check-skills.mjs:1` | modules/validator.md |
 | knowledge-mcp | the MCP server: map, search, memory and context tools | `scripts/knowledge-mcp.mjs:1` | modules/knowledge-mcp.md |
 | workspace-store | persistent memory and context store, with CLI fallbacks | `scripts/workspace-store.mjs:1` | modules/workspace-store.md |

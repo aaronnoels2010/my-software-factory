@@ -56,6 +56,21 @@ node ~/.factory/scripts/check-skills.mjs
 node ~/.factory/scripts/agents.mjs write
 ```
 
+## Health check
+
+After install, or when a harness stops seeing the factory, run the doctor from
+the canonical copy or the clone:
+
+```bash
+node ~/.factory/scripts/doctor.mjs
+```
+
+It checks Node 24+, the canonical copy and manifest, every skill placement,
+the managed instruction blocks, the MCP config entries, stale knowledge hashes
+and whether the memory and context folders are writable. It exits 1 on a
+failure. `--json` prints the structured checks and `--home DIR` checks another
+home folder. `--check` runs its own fixture self-test.
+
 ## Persistent memory and context
 
 Memory holds durable facts across sessions and agents. Context holds long text
@@ -63,15 +78,33 @@ outside the context window: command output, logs, documents.
 
 ```bash
 node ~/.factory/scripts/memory.mjs remember "User prefers short replies" --kind preference --scope global
-node ~/.factory/scripts/memory.mjs recall --query "prefers"
+node ~/.factory/scripts/memory.mjs recall "prefers"
+node ~/.factory/scripts/memory.mjs update <id> "User prefers short replies and dates"
+node ~/.factory/scripts/memory.mjs forget <id>
+node ~/.factory/scripts/memory.mjs digest
+node ~/.factory/scripts/memory.mjs export --file memories.jsonl
+node ~/.factory/scripts/memory.mjs import --file memories.jsonl
+
 node ~/.factory/scripts/context.mjs add --label build < build.log
 node ~/.factory/scripts/context.mjs search "error"
 node ~/.factory/scripts/context.mjs show <id>
+node ~/.factory/scripts/context.mjs run --label tests -- npm test
+node ~/.factory/scripts/context.mjs prune --older-than 30d
+node ~/.factory/scripts/context.mjs prune --max-bytes 10mb
 ```
 
-The `factory-knowledge` MCP server exposes the same store as `remember`,
-`recall`, `context_add`, `context_search` and `context_get`. With no MCP, the
-CLI is the fallback. `FACTORY_HOME`, `FACTORY_MEMORY_DIR` and
+`remember`, `update`, `forget` and `import` refresh the global digest at
+`~/.factory/memory/digest.md` (preferences first, capped at 6000 characters).
+Harnesses read that file before opening the full store. `export` prints JSONL;
+`import` merges by id and skips duplicates. `context run` stores the full
+combined stdout/stderr, prints a bounded preview and exits with the command's
+code. `context prune` removes entries older than a number of days or keeps the
+newest entries within a byte budget (`b`, `kb`, `mb`, `gb` suffixes accepted).
+
+The `factory-knowledge` MCP server exposes `remember`, `recall`,
+`context_add`, `context_search` and `context_get`. With no MCP, the CLI is the
+fallback; management commands (`update`, `forget`, `digest`, `export`,
+`import`, `run`, `prune`) are CLI-only. `FACTORY_HOME`, `FACTORY_MEMORY_DIR` and
 `FACTORY_CONTEXT_DIR` override the default paths. Never store secrets.
 
 ## Tier agents in a repo

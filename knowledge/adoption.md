@@ -1,7 +1,7 @@
 # Adoption: an-software-factory
 
 Stack:        Markdown skills; Node 24 (ESM); no build tool
-Verify:       node scripts/check-report.mjs --check && node scripts/check-skills.mjs && node scripts/knowledge-mcp.mjs --check && node scripts/repo-map-scan.mjs --check && node scripts/agents.mjs --check && node scripts/agents.mjs verify && node scripts/install.mjs --check
+Verify:       node scripts/check-report.mjs --check && node scripts/check-skills.mjs && node scripts/knowledge-mcp.mjs --check && node scripts/repo-map-scan.mjs --check && node scripts/agents.mjs --check && node scripts/agents.mjs verify && node scripts/install.mjs --check && node scripts/doctor.mjs --check
 Baseline:     pass - "check-skills: ok - 28 skill(s)" on 2026-12-10
 Protected:    none
 Runner:       none; the harness runs the loop with orchestrating-factory and the tier agents (runner scripts removed 2026-12-14, decision 0005)
