@@ -1,7 +1,7 @@
 # harness-linking
 
 Purpose:      Delivers every skill folder to each harness skill directory, as a symlink or a copy, installs the managed instruction block, MCP config and memory priming for each detected harness, and checks that the delivered content matches.
-Entry points: `scripts/link-skills.sh:1` -> the script; flags `--unlink`, and optional DIR arguments. `scripts/check-links.mjs:1` -> the drift check; flags `--strict`, and optional DIR arguments. `scripts/install.mjs:1` -> the end-user installer (canonical copy under `~/.factory/`, skills into `~/.agents/skills` and every detected harness, managed instruction block, MCP registration for CLI and config-file clients, session priming hooks for the digest and open todos, manifest uninstall; flags `--skills-dir`, `--skip-mcp`, `--uninstall`, `--update`, `--dry-run`, `--check`). `scripts/doctor.mjs:1` -> health check of the installed copy, harness folders, instruction blocks, MCP configs, session priming, knowledge hashes and stores (memory, context and todo); flags `--home`, `--json`, `--fix`, `--check`. `scripts/memory-prime.mjs:1` -> SessionStart hook that refreshes and prints the global memory digest plus open project todos.
+Entry points: `scripts/link-skills.sh:1` -> the script; flags `--unlink`, and optional DIR arguments. `scripts/check-links.mjs:1` -> the drift check; flags `--strict`, and optional DIR arguments. `scripts/install.mjs:1` -> the end-user installer (canonical copy under `~/.factory/`, skills into `~/.agents/skills` and every detected harness, managed instruction block, MCP registration for CLI and config-file clients, session priming hooks for the digest and open goals and todos, manifest uninstall; flags `--skills-dir`, `--skip-mcp`, `--uninstall`, `--update`, `--dry-run`, `--check`). `scripts/doctor.mjs:1` -> health check of the installed copy, harness folders, instruction blocks, MCP configs, session priming, knowledge hashes and stores (memory, context, todo and goal); flags `--home`, `--json`, `--fix`, `--check`. `scripts/memory-prime.mjs:1` -> SessionStart hook that refreshes and prints the global memory digest plus open project goals and todos.
 Depends on:   skill-library
 Depended on by: nothing
 
@@ -19,10 +19,11 @@ Depended on by: nothing
 | A re-install replaces the canonical folders and removes skills the old manifest placed but this version no longer ships | `scripts/install.mjs` |
 | `~/.agents/skills` is always filled; other harness dirs are filled when detected | `scripts/install.mjs --check` |
 | The managed `<!-- factory:start -->` block keeps user text, is replaced in place on re-install, and is removed on uninstall | `scripts/install.mjs --check` |
+| Copilot and Windsurf receive a managed instruction block alongside Claude Code, Codex, Gemini and OpenCode, and the block names the status, harness-smoke, skill-eval, handoff, adopt-repo and run-record commands | `scripts/install.mjs --check` |
 | JSON and TOML MCP entries are added for detected harnesses and removed on uninstall | `scripts/install.mjs --check` |
-| Session priming is added once per harness (SessionStart hooks for Claude Code, Codex and Gemini; digest path in OpenCode `instructions`), removed on uninstall, and the hook prints valid SessionStart JSON with the digest and open todos | `scripts/install.mjs --check` |
-| The doctor fails on a missing canonical file, manifest, skill placement, instruction block, MCP entry, session priming, stale knowledge hash or unwritable memory, context or todo store; `--fix` re-applies the install and re-checks | `scripts/doctor.mjs --check` |
-| `--update` snapshots `memory/`, `context/` and `todo/`, fast-forwards the source checkout, reinstalls and runs the doctor | `scripts/install.mjs --check` |
+| Session priming is added once per harness (SessionStart hooks for Claude Code, Codex and Gemini; digest path in OpenCode `instructions`), removed on uninstall, and the hook prints valid SessionStart JSON with the digest, open goals and open todos | `scripts/install.mjs --check` |
+| The doctor fails on a missing canonical file, manifest, skill placement, instruction block, MCP entry, session priming, stale knowledge hash or unwritable memory, context, todo or goal store; `--fix` re-applies the install and re-checks | `scripts/doctor.mjs --check` |
+| `--update` snapshots `memory/`, `context/`, `todo/` and `goal/`, fast-forwards the source checkout, reinstalls and runs the doctor | `scripts/install.mjs --check` |
 
 ## Gotchas
 
@@ -31,5 +32,6 @@ Depended on by: nothing
 - On Windows (MSYS/MINGW/CYGWIN) `ln -s` can copy folders. The script prints the fallback: `copilot skill add`, or `mklink /J` junctions per skill.
 - `~/.factory` is a copy, so it goes stale after a repo change. Re-run `scripts/install.mjs` or `scripts/install.mjs --update`, then `scripts/check-links.mjs` on the harness folders.
 - Codex SessionStart hooks must be trusted once with `/hooks` before they run; the installer prints that reminder.
+- Cursor keeps user rules in its settings, and Continue and Qwen have no global instruction file; they receive skills (Cursor also MCP) but no managed block.
 
-Basis: scripts/link-skills.sh@f9556a2624e3, scripts/check-links.mjs@c9021a2a3458, scripts/install.mjs@d5d127628b44, scripts/doctor.mjs@714a36f9275e, scripts/memory-prime.mjs@384dd18a3188
+Basis: scripts/link-skills.sh@f9556a2624e3, scripts/check-links.mjs@c9021a2a3458, scripts/install.mjs@8116d736cac0, scripts/doctor.mjs@da8b708c3379, scripts/memory-prime.mjs@22e8c407def6, scripts/status.mjs@42685a7d70df, scripts/harness-smoke.mjs@c5dcc1dbcde3

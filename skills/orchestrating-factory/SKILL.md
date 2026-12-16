@@ -21,7 +21,7 @@ Track this checklist:
 - [ ] 3. Slices have disjoint writer paths
 - [ ] 4. Exit test run by you, with its exit code
 - [ ] 5. Second opinion from a different model, when the chain has review
-- [ ] 6. Every slice tracked as a todo, updated and closed or blocked
+- [ ] 6. Goal and every slice tracked, updated and closed or blocked
 - [ ] 7. Outcome reported; new route or gap recorded
 ```
 
@@ -34,8 +34,29 @@ Track this checklist:
 
 Assisted mode does not write a `runs/` folder. A one-line change needs no brief,
 no plan and no review subagent. Unattended mode writes one file from
-[the run record](references/run-record.md). Nothing checks it but you, so
-keep it short and true.
+[the run record](references/run-record.md). Create and update it with
+`node <factory>/scripts/run-record.mjs new|slice|status|log|report|check`
+rather than editing by hand; keep it short and true.
+
+## Goal tracking
+
+Durable objectives live in the goal store, scoped to the project folder, so a
+new session, agent or model resumes the same deliverable. Use `goal_add`,
+`goal_list`, `goal_update`, `goal_done` and `goal_remove` on the
+factory-knowledge MCP server, or `node <factory>/scripts/goal.mjs` (`add`,
+`list`, `update`, `block`, `reopen`, `done`, `remove`, `clear`).
+
+- At the start, list open goals and continue an existing goal before creating a
+  near duplicate.
+- Record one goal per deliverable with its objective, exit test and next step.
+  Keep them current as work moves; a todo is one step inside a goal.
+- Mark it `blocked` with a note when stopped. Mark it `completed` only after its
+  exit test is verified.
+- Goals are scoped to the project folder. Do not change another project's goals
+  unless the request names it.
+- Use `node <factory>/scripts/status.mjs` (or the `status` MCP tool) for one
+  compact view of open goals and todos, memory digest state, recent context,
+  stale knowledge and install health.
 
 ## Todo tracking
 
@@ -47,7 +68,8 @@ resumes the same list. Use `todo_add`, `todo_list`, `todo_update` and
 
 - At the start, list open todos for the project folder and continue an existing
   todo before creating a near duplicate.
-- Create one todo per slice or step of the plan. A one-step answer needs none.
+- Create one todo per slice or step of the plan. A one-step answer needs none;
+  link it to the goal in its note when it helps.
 - Set it `in_progress` before starting, `blocked` with a note when stopped, and
   `completed` only after its exit test passes.
 - Todos are scoped to the project folder. Do not change another project's
@@ -125,6 +147,11 @@ level, or a third failed check.
    `pending` or `in_progress`.
 7. The reply ends with the result envelope, and
    `node <factory>/scripts/check-report.mjs` passes on it.
+8. When the change touches an installed harness,
+   `node <factory>/scripts/harness-smoke.mjs --harness <name>` passes for that
+   harness; put the report path in Evidence.
+9. In unattended mode, `node <factory>/scripts/run-record.mjs check <run>`
+   passes and `RUN.md` agrees with the reply.
 
 A decision that needs an owner (requirements, architecture, prototype pick)
 ends `candidate`, never `done`. See `knowledge/delegation.md`.
@@ -178,4 +205,5 @@ than `none`.
 - [landing-changes](../landing-changes/SKILL.md) turns finished slices into one branch.
 - [ingesting-documents](../ingesting-documents/SKILL.md), [deriving-requirements](../deriving-requirements/SKILL.md), [facilitating-panels](../facilitating-panels/SKILL.md), [prototyping-ideas](../prototyping-ideas/SKILL.md) and [designing-architecture](../designing-architecture/SKILL.md) run the discovery work that needs an owner.
 - [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) keeps the pages the next session reads.
+- [handing-off-work](../handing-off-work/SKILL.md) writes the handoff when the session ends or pauses.
 - [authoring-skills](../authoring-skills/SKILL.md) turns a repeated gap into a skill.

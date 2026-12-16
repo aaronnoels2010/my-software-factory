@@ -20,6 +20,7 @@ Track this checklist:
 - [ ] 8. `runs/` kept out of commits
 ```
 
+0. Optional shortcut: run `node <factory>/scripts/adopt-repo.mjs [project]` from the factory. It detects the stack and verify command, adds the managed block to `AGENTS.md`, writes `knowledge/adoption.md`, `knowledge/MAP.md`, `knowledge/journal.md`, a starter `.repo-map.jsonc` and adds `runs/` to `.git/info/exclude`. Then review and correct every file it wrote against the repo. Pass `--verify CMD` to set the command and `--run-verify` to record the baseline.
 1. Find the build tool: `justfile`, `Makefile`, `package.json` scripts, a solution or `pyproject.toml`. Record the exact command, not a description.
 2. Find the one command that runs the whole gate. Run it once. Record which checks are red at the baseline; a red check that was already there is not a regression.
 3. Find what must not be edited: a human-owned list, `CODEOWNERS`, architecture or ADR folders, generated files. Copy the list verbatim.
@@ -61,4 +62,5 @@ Written:     <knowledge/adoption.md, agent-file pointer, config file>
 
 - [scoping-tasks](../scoping-tasks/SKILL.md) runs after adoption, on the first real request.
 - [orchestrating-factory](../orchestrating-factory/SKILL.md) uses the runner and verify command recorded here.
+- [handing-off-work](../handing-off-work/SKILL.md) reads the `Verify:` line into the session handoff.
 - [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) takes over when the repo has no knowledge source.

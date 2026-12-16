@@ -12,7 +12,7 @@ becomes a row.
 | map this repo, repo map missing or stale | [mapping-repos](../../mapping-repos/SKILL.md) | T1 | repo map with verified Basis hashes |
 | where is code in the repo map, query the map | [navigating-repos](../../navigating-repos/SKILL.md) | T1 | answer with `path:line` from the map |
 | install the knowledge server, MCP tools missing | [installing-knowledge-mcp](../../installing-knowledge-mcp/SKILL.md) | T1 | server configured and `doctor` ok |
-| analyze this data, summarize this CSV, chart these numbers | [analyzing-data](../../analyzing-data/SKILL.md) | T1 | answer with computed result and check |
+| analyze this data, summarize this CSV, chart these numbers, calculate a mean or median | [analyzing-data](../../analyzing-data/SKILL.md) | T1 | answer with computed result and check |
 | write an email, status update, announcement, rewrite this text | [writing-communication](../../writing-communication/SKILL.md) | T1 | draft with audience, purpose and open items |
 | prepare a meeting, meeting notes, agenda, action items | [running-meetings](../../running-meetings/SKILL.md) | T1 | agenda or notes with owners and dates |
 | project status, roadmap, non-code plan, risks and next actions | [managing-projects](../../managing-projects/SKILL.md) | T2 | status with milestones, actions and risks |
@@ -34,9 +34,10 @@ becomes a row.
 | design this, which architecture, what are the trade-offs | [designing-architecture](../../designing-architecture/SKILL.md) | T3 | options, trade-offs, candidate decision |
 | challenge this idea, get other perspectives | [facilitating-panels](../../facilitating-panels/SKILL.md) | T3 | perspectives, risks, open questions |
 | try this idea, prototype it, mock it up | [prototyping-ideas](../../prototyping-ideas/SKILL.md) | T2 | bounded prototype + finding |
-| onboard this repo, we meet a new repo | [adopting-repos](../../adopting-repos/SKILL.md) | T1 | `knowledge/adoption.md` |
+| onboard this repo, we meet a new repo | [adopting-repos](../../adopting-repos/SKILL.md) | T1 | `knowledge/adoption.md` (scaffold with `scripts/adopt-repo.mjs`) |
 | split this work, run it in parallel | [planning-work](../../planning-work/SKILL.md) | T2 | slices with groups, files and checks |
 | run this to the end, unattended, overnight | [orchestrating-factory](../../orchestrating-factory/SKILL.md) | T2 | `runs/<id>/RUN.md` with report |
+| hand off, where do I pick up, summary for the next session | [handing-off-work](../../handing-off-work/SKILL.md) | T1 | `runs/<date>-handoff/HANDOFF.md` |
 | merge the slices, open the PR, revert this | [landing-changes](../../landing-changes/SKILL.md) | T2 | one branch, commits, PR text |
 | remember this repo, keep this knowledge | [maintaining-workspace-knowledge](../../maintaining-workspace-knowledge/SKILL.md) | T1 | updated `knowledge/` pages |
 | make a skill for this, this keeps happening | [authoring-skills](../../authoring-skills/SKILL.md) | T2 | skill folder + passing check |

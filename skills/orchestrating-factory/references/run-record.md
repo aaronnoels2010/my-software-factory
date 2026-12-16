@@ -4,6 +4,20 @@ Unattended mode writes one file: `runs/<YYYYMMDD>-<slug>/RUN.md`. Assisted mode
 writes none. Append; change only a slice row's status and evidence. Resume by
 reading the file and continuing at the first row that is not done.
 
+Use `node <factory>/scripts/run-record.mjs` to create and update the file:
+
+```bash
+node <factory>/scripts/run-record.mjs new <slug> --goal TEXT --chain "a -> b" --exit-test TEXT
+node <factory>/scripts/run-record.mjs slice <run> --name NAME --group G1 --agent factory-t2 --files PATHS --check CMD
+node <factory>/scripts/run-record.mjs status <run> <#> done --evidence "<command> -> exit 0"
+node <factory>/scripts/run-record.mjs log <run> "assume | ... | reversible: yes"
+node <factory>/scripts/run-record.mjs report <run> --from envelope.txt
+node <factory>/scripts/run-record.mjs check <run>
+```
+
+`check` validates the header, every skill in the chain, slice rows (`done`
+needs `<command> -> exit 0`) and the report envelope.
+
 ```markdown
 # Run <YYYYMMDD>-<slug>
 
@@ -34,5 +48,5 @@ A `running` row with no evidence after a crash is read as failed.
 
 ## Report
 
-<the result envelope from [result-envelope.md](result-envelope.md); it passes `scripts/check-report.mjs`>
+<the result envelope from [result-envelope.md](result-envelope.md); it passes `scripts/check-report.mjs` and `run-record.mjs check`>
 ```

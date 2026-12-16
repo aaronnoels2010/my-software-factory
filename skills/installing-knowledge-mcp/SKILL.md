@@ -1,16 +1,17 @@
 ---
 name: installing-knowledge-mcp
-description: Installs and uses the factory knowledge MCP server, with one global config per client, the map, search, memory and context calls, the self check and the failure cases. Use when a new harness, computer or session needs the server, or when its tools are missing.
+description: Installs and uses the factory knowledge MCP server, with one global config per client, the map, search, status, memory, context, todo and goal calls, the self check and the failure cases. Use when a new harness, computer or session needs the server, or when its tools are missing.
 ---
 
 # Installing the knowledge MCP
 
 The server is one Node 24 file, `scripts/knowledge-mcp.mjs`. It answers `map`
 and `search` over `knowledge/`, `skills/` and `runs/` in the current repo, and
-`remember`, `recall`, `context_add`, `context_search`, `context_get`, `todo_add`,
-`todo_list`, `todo_update` and `todo_remove` against the local stores. Markdown
-stays the truth for repo knowledge. Memory, context and todos stay under
-`~/.factory/`.
+`status`, `remember`, `recall`, `context_add`, `context_search`, `context_get`,
+`todo_add`, `todo_list`, `todo_update`, `todo_remove`, `goal_add`, `goal_list`,
+`goal_update`, `goal_done` and `goal_remove` against the local stores. Markdown
+stays the truth for repo knowledge. Memory, context, todos and goals stay
+under `~/.factory/`.
 
 Track this checklist:
 
@@ -19,7 +20,7 @@ Track this checklist:
 - [ ] 2. The script path is absolute
 - [ ] 3. The client config points at the script
 - [ ] 4. The check passes
-- [ ] 5. One session calls map or search
+- [ ] 5. One session calls map, search or status
 - [ ] 6. The call returns a result, not an error
 ```
 
@@ -104,10 +105,12 @@ this entry directly. For another client, use its own add command or config file 
 2. Start a fresh session in the project.
 3. Call `map` with `scope: "modules"`. Compare `workspace` with the project
    folder name. A different name means the working directory is wrong.
-4. Call `search` with a term you know is indexed, such as a module name from
+4. Call `status` with `includeInstall: false, includeKnowledge: false`. Expect
+   arrays for goals and todos plus memory and context counts.
+5. Call `search` with a term you know is indexed, such as a module name from
    `knowledge/MAP.md` or a skill name. Expect a path, a line and a verdict.
    No hits for a term that is absent is not a failure.
-5. In OpenCode, the list command can show no row before the first session in
+6. In OpenCode, the list command can show no row before the first session in
    that folder uses the server. Other clients have their own status command.
 
 ## 4. Use
@@ -115,28 +118,36 @@ this entry directly. For another client, use its own add command or config file 
 - Call `map` first when you do not know the repo. Scope it to keep the payload
   small. The default returns the full inventory.
 - Call `search` for "where does X live?". Read the pointer. The page is truth.
+- Call `status` (or `node <factory>/scripts/status.mjs`) for one compact view of
+  open goals and todos, memory digest state, recent context, stale knowledge
+  and install health. Run `node <factory>/scripts/harness-smoke.mjs` to prove an
+  installed harness end to end; it writes `runs/<date>-harness-smoke/REPORT.md`.
 - A `fresh` verdict means the page still matches its cited files.
 - A `stale` or `missing` verdict means fall back to code, then correct the page.
 - The server never writes repo knowledge. Do not wait for it to update a page.
 - `remember` and `recall` keep durable facts across sessions; `context_add`,
   `context_search` and `context_get` keep long text out of the context window;
   `todo_add`, `todo_list`, `todo_update` and `todo_remove` track open work for
-  the project folder. When the MCP tools are missing, use the shell fallbacks
-  `node <factory>/scripts/memory.mjs`, `node <factory>/scripts/context.mjs` and
-  `node <factory>/scripts/todo.mjs`.
+  the project folder; `goal_add`, `goal_list`, `goal_update`, `goal_done` and
+  `goal_remove` keep durable project objectives, exit tests and next steps.
+  When the MCP tools are missing, use the shell fallbacks
+  `node <factory>/scripts/memory.mjs`, `node <factory>/scripts/context.mjs`,
+  `node <factory>/scripts/todo.mjs`, `node <factory>/scripts/goal.mjs` and
+  `node <factory>/scripts/status.mjs`.
 - The CLI also manages the stores: `memory.mjs update <id>`, `forget <id>`,
   `digest`, `export` and `import --file`; `context.mjs run -- <command>` stores
   full command output and `context.mjs prune --older-than 30d` or
   `--max-bytes 10mb` trims it; `todo.mjs start`, `done`, `block`, `remove` and
-  `clear` move or delete todos. The global memory digest lives at
+  `clear` move or delete todos; `goal.mjs update`, `block`, `reopen`, `done`,
+  `remove` and `clear` move or delete goals. The global memory digest lives at
   `<factory>/memory/digest.md` and refreshes on every memory change. The
-  installer primes sessions with the digest and open project todos:
+  installer primes sessions with the digest plus open project goals and todos:
   SessionStart hooks for Claude Code, Codex and Gemini call
   `scripts/memory-prime.mjs`, and OpenCode loads the digest through its
-  `instructions` (its MCP tools cover todos). If the digest or todos are not
-  in context, run
+  `instructions` (its MCP tools cover goals and todos). If the digest, goals or
+  todos are not in context, run
   `node <factory>/scripts/doctor.mjs --fix` or read the digest file directly.
-- Never store secrets in memory, context, todo or knowledge files.
+- Never store secrets in memory, context, todo, goal or knowledge files.
 
 ## 5. Failures
 
@@ -149,7 +160,8 @@ this entry directly. For another client, use its own add command or config file 
 | `--check` fails on Node | Node is older than 24 | Install Node 24 |
 | OpenCode list shows nothing | No session in this folder has used the server yet | Start a session and call `map` |
 | Tools appear, then stop | The script path moved | Update the absolute path |
-| Digest or open todos not injected at session start | Priming hook missing or untrusted, or the harness does not support hooks | Run `doctor.mjs --fix`; on Codex trust the hook with `/hooks`; otherwise read `<factory>/memory/digest.md` and `<factory>/scripts/todo.mjs list` |
+| Digest, goals or open todos not injected at session start | Priming hook missing or untrusted, or the harness does not support hooks | Run `doctor.mjs --fix`; on Codex trust the hook with `/hooks`; otherwise read `<factory>/memory/digest.md`, `goal.mjs list` and `todo.mjs list` |
+| Harness smoke fails | Prompt, envelope, route, MCP or priming probe broke | Read `runs/<date>-harness-smoke/REPORT.md` and fix the failing harness section |
 
 A valid project can have zero skills, zero runs, or no search hits. Empty
 results alone do not indicate a failure.
@@ -157,7 +169,7 @@ results alone do not indicate a failure.
 ## Rules
 
 - One script copy serves every project. The project supplies the folder.
-- Markdown is the truth for repo knowledge; memory, context and todos are local files.
+- Markdown is the truth for repo knowledge; memory, context, todos and goals are local files.
 - Never edit the server to fit one repo. Change the page or the config.
 
 ## Related

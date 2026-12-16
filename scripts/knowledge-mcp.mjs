@@ -12,10 +12,11 @@ import crypto from "node:crypto";
 import readline from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { remember, recall, addContext, searchContext, getContext, addTodo, listTodos, updateTodo, removeTodo, MEMORY_KINDS, MEMORY_SCOPES, TODO_STATUSES } from "./workspace-store.mjs";
+import { remember, recall, addContext, searchContext, getContext, addTodo, listTodos, updateTodo, removeTodo, addGoal, listGoals, updateGoal, removeGoal, MEMORY_KINDS, MEMORY_SCOPES, TODO_STATUSES, GOAL_STATUSES } from "./workspace-store.mjs";
+import { buildStatus } from "./status.mjs";
 
 const SERVER_NAME = "factory-knowledge";
-const SERVER_VERSION = "1.3.0";
+const SERVER_VERSION = "1.5.0";
 const SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const GATES = ["plan", "protection", "evidence", "second-opinion", "report"];
 const SCOPES = ["all", "modules", "decisions", "skills", "runs", "facets"];
@@ -28,7 +29,6 @@ const STOP_WORDS = new Set(
 );
 
 const root = process.cwd();
-const rootReal = realpathOrNull(root) || root;
 const cache = new Map();
 
 class RpcError extends Error {
@@ -497,7 +497,7 @@ function parseGates(runText) {
     }));
 }
 
-function mapRuns(rootDir, warnings) {
+function mapRuns(rootDir) {
   const dir = path.join(rootDir, "runs");
   const real = realpathOrNull(dir);
   const base = realpathOrNull(rootDir) || rootDir;
@@ -539,7 +539,7 @@ function buildMap(workRoot, scope = "all") {
   const modules = mapModules(mapText, warnings);
   const decisions = mapDecisions(mapText, warnings);
   const skills = mapSkills(records);
-  const runs = mapRuns(workRoot, warnings);
+  const runs = mapRuns(workRoot);
   const stale = [];
   for (const record of records) {
     if (record.kind !== "page") continue;
@@ -1117,6 +1117,19 @@ const TOOLS = [
     },
   },
   {
+    name: "status",
+    description:
+      "Return one compact factory status: open goals and todos for the current folder, memory and digest state, recent context, stale knowledge pages and install health.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        includeInstall: { type: "boolean", description: "Run the doctor checks. Default true." },
+        includeKnowledge: { type: "boolean", description: "Scan knowledge Basis hashes. Default true." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "remember",
     description:
       "Store one durable memory entry across sessions and agents. Use scope global for user preferences and general facts, project for facts tied to the current folder. Never store secrets.",
@@ -1236,6 +1249,78 @@ const TOOLS = [
   {
     name: "todo_remove",
     description: "Remove one todo item by id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "goal_add",
+    description:
+      "Record one durable, project-scoped goal for this folder. Goals persist across sessions and agents so later work can resume from the same objective, exit test and next step. Never store secrets.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        objective: { type: "string", minLength: 1 },
+        exitTest: { type: "string" },
+        nextStep: { type: "string" },
+        note: { type: "string" },
+      },
+      required: ["objective"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "goal_list",
+    description:
+      "List goals for the current project. Defaults to open goals (active, blocked), active first. Use status all for history.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["open", "all", ...GOAL_STATUSES] },
+        allProjects: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "goal_update",
+    description:
+      "Update a goal's objective, exit test, next step, note or status. Keep objective, exitTest and nextStep current as work proceeds; use goal_done when the exit test is met and goal_update with status blocked with a note when stuck.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+        objective: { type: "string", minLength: 1 },
+        status: { type: "string", enum: GOAL_STATUSES },
+        exitTest: { type: "string" },
+        nextStep: { type: "string" },
+        note: { type: "string" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "goal_done",
+    description: "Mark a goal completed after its exit test is verified, with an optional closing note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+        note: { type: "string" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "goal_remove",
+    description: "Remove one goal by id.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1428,10 +1513,90 @@ function toolTodoRemove(input) {
   return fromStore(() => removeTodo({ id }, { env: process.env }));
 }
 
+function toolGoalAdd(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["objective", "exitTest", "nextStep", "note"]);
+  const objective = requireString(args.objective, "objective", 1);
+  for (const field of ["exitTest", "nextStep", "note"]) {
+    if (args[field] !== undefined && typeof args[field] !== "string") {
+      throw new RpcError(-32602, `"${field}" must be a string`);
+    }
+  }
+  return fromStore(() => addGoal({ objective, exitTest: args.exitTest, nextStep: args.nextStep, note: args.note }, { env: process.env }));
+}
+
+function toolGoalList(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["status", "allProjects"]);
+  const status = args.status === undefined ? "open" : args.status;
+  if (!["open", "all", ...GOAL_STATUSES].includes(status)) {
+    throw new RpcError(-32602, `"status" must be one of open, all, ${GOAL_STATUSES.join(", ")}`);
+  }
+  if (args.allProjects !== undefined && typeof args.allProjects !== "boolean") {
+    throw new RpcError(-32602, '"allProjects" must be a boolean');
+  }
+  return fromStore(() => listGoals({ status, allProjects: args.allProjects }, { env: process.env }));
+}
+
+function toolGoalUpdate(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["id", "objective", "status", "exitTest", "nextStep", "note"]);
+  const id = requireString(args.id, "id", 1);
+  if (args.objective !== undefined && (typeof args.objective !== "string" || args.objective.trim().length === 0)) {
+    throw new RpcError(-32602, '"objective" must be a non-empty string');
+  }
+  if (args.status !== undefined && !GOAL_STATUSES.includes(args.status)) {
+    throw new RpcError(-32602, `"status" must be one of ${GOAL_STATUSES.join(", ")}`);
+  }
+  for (const field of ["exitTest", "nextStep", "note"]) {
+    if (args[field] !== undefined && typeof args[field] !== "string") {
+      throw new RpcError(-32602, `"${field}" must be a string`);
+    }
+  }
+  return fromStore(() =>
+    updateGoal({ id, objective: args.objective, status: args.status, exitTest: args.exitTest, nextStep: args.nextStep, note: args.note }, { env: process.env })
+  );
+}
+
+function toolGoalDone(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["id", "note"]);
+  const id = requireString(args.id, "id", 1);
+  if (args.note !== undefined && typeof args.note !== "string") {
+    throw new RpcError(-32602, '"note" must be a string');
+  }
+  return fromStore(() => updateGoal({ id, status: "completed", ...(args.note !== undefined ? { note: args.note } : {}) }, { env: process.env }));
+}
+
+function toolGoalRemove(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["id"]);
+  const id = requireString(args.id, "id", 1);
+  return fromStore(() => removeGoal({ id }, { env: process.env }));
+}
+
+function toolStatus(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["includeInstall", "includeKnowledge"]);
+  for (const key of ["includeInstall", "includeKnowledge"]) {
+    if (args[key] !== undefined && typeof args[key] !== "boolean") {
+      throw new RpcError(-32602, `"${key}" must be a boolean`);
+    }
+  }
+  return fromStore(() =>
+    buildStatus({
+      project: process.cwd(),
+      includeInstall: args.includeInstall !== false,
+      includeKnowledge: args.includeKnowledge !== false,
+    })
+  );
+}
+
 function callTool(name, input = {}) {
   const args = asObject(input, "arguments");
   if (name === "map") return toolMap(args);
   if (name === "search") return toolSearch(args);
+  if (name === "status") return toolStatus(args);
   if (name === "remember") return toolRemember(args);
   if (name === "recall") return toolRecall(args);
   if (name === "context_add") return toolContextAdd(args);
@@ -1441,6 +1606,11 @@ function callTool(name, input = {}) {
   if (name === "todo_list") return toolTodoList(args);
   if (name === "todo_update") return toolTodoUpdate(args);
   if (name === "todo_remove") return toolTodoRemove(args);
+  if (name === "goal_add") return toolGoalAdd(args);
+  if (name === "goal_list") return toolGoalList(args);
+  if (name === "goal_update") return toolGoalUpdate(args);
+  if (name === "goal_done") return toolGoalDone(args);
+  if (name === "goal_remove") return toolGoalRemove(args);
   throw new RpcError(-32601, `unknown tool: ${name}`);
 }
 
@@ -1510,7 +1680,7 @@ function handle(message) {
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
       instructions:
-        "Use factory-knowledge map to orient and search to find where a behavior lives. Use recall and remember for durable memory across sessions, context_add, context_search and context_get to keep long text out of the context window, and todo_add, todo_list, todo_update and todo_remove to track, execute and finish work for this project across sessions. Markdown in knowledge/ is the truth for repo knowledge.",
+        "Use factory-knowledge map to orient and search to find where a behavior lives. Use recall and remember for durable memory across sessions, context_add, context_search and context_get to keep long text out of the context window, todo_add, todo_list, todo_update and todo_remove to track and finish tasks, goal_add, goal_list, goal_update, goal_done and goal_remove to keep durable project objectives, exit tests and next steps across sessions, and status for one compact view of open goals and todos, memory, context, knowledge staleness and install health. Markdown in knowledge/ is the truth for repo knowledge.",
     });
   }
   if (method === "ping") return reply(id, {});
@@ -1619,7 +1789,7 @@ async function runCheck() {
   must(replies[0].result?.serverInfo?.name === SERVER_NAME, "protocol: initialize failed");
   const names = (replies[1].result?.tools || []).map((t) => t.name).sort();
   must(
-    names.join(",") === "context_add,context_get,context_search,map,recall,remember,search,todo_add,todo_list,todo_remove,todo_update",
+    names.join(",") === "context_add,context_get,context_search,goal_add,goal_done,goal_list,goal_remove,goal_update,map,recall,remember,search,status,todo_add,todo_list,todo_remove,todo_update",
     `protocol: tools/list returned ${names.join(",") || "0 tools"}`
   );
 
@@ -1819,11 +1989,13 @@ async function runCheck() {
   const savedMemoryDir = process.env.FACTORY_MEMORY_DIR;
   const savedContextDir = process.env.FACTORY_CONTEXT_DIR;
   const savedTodoDir = process.env.FACTORY_TODO_DIR;
+  const savedGoalDir = process.env.FACTORY_GOAL_DIR;
   const storeTemp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-store-"));
   try {
     process.env.FACTORY_MEMORY_DIR = path.join(storeTemp, "memory");
     process.env.FACTORY_CONTEXT_DIR = path.join(storeTemp, "context");
     process.env.FACTORY_TODO_DIR = path.join(storeTemp, "todo");
+    process.env.FACTORY_GOAL_DIR = path.join(storeTemp, "goal");
     const stored = callTool("remember", { text: "User wants checks before done", kind: "preference", tags: ["quality"] });
     must(/^m-/.test(stored.id) && stored.duplicate === false, "store: remember must return a new id");
     const again = callTool("remember", { text: "User wants checks before done" });
@@ -1867,6 +2039,39 @@ async function runCheck() {
     expectCode(() => callTool("todo_add", { title: "" }), -32602, "errors: empty todo title");
     expectCode(() => callTool("todo_update", { id: "t-missing", status: "completed" }), -32602, "errors: unknown todo id");
     expectCode(() => callTool("todo_update", { id: todo.id, status: "nope" }), -32602, "errors: bad todo status");
+
+    const goal = callTool("goal_add", { objective: "Ship portable goals", exitTest: "goal checks exit 0", nextStep: "Wire MCP" });
+    must(/^g-/.test(goal.id) && goal.status === "active" && goal.exitTest === "goal checks exit 0" && goal.nextStep === "Wire MCP", "goal: add must create an active goal");
+    const goalList = callTool("goal_list", {});
+    must(goalList.goals.length === 1 && goalList.goals[0].id === goal.id, "goal: list must show the open goal");
+    const goalBlocked = callTool("goal_update", { id: goal.id, status: "blocked", note: "waiting on check" });
+    must(goalBlocked.status === "blocked" && goalBlocked.note === "waiting on check", "goal: update must block with a note");
+    must(callTool("goal_list", {}).goals.length === 1, "goal: blocked goal must stay in the open list");
+    const goalEdited = callTool("goal_update", { id: goal.id, nextStep: "Run checks", exitTest: "" });
+    must(goalEdited.nextStep === "Run checks" && goalEdited.exitTest === undefined, "goal: update must edit nextStep and clear exitTest");
+    const goalDone = callTool("goal_done", { id: goal.id, note: "verified" });
+    must(goalDone.status === "completed" && typeof goalDone.completedAt === "string" && goalDone.note === "verified", "goal: done must complete the goal");
+    must(callTool("goal_list", {}).goals.length === 0, "goal: default list must hide completed goals");
+    must(callTool("goal_list", { status: "all" }).goals.length === 1, "goal: status all must keep completed goals");
+    const goalRemoved = callTool("goal_remove", { id: goal.id });
+    must(goalRemoved.removed === goal.id, "goal: remove must delete the goal");
+    expectCode(() => callTool("goal_add", { objective: "" }), -32602, "errors: empty goal objective");
+    expectCode(() => callTool("goal_update", { id: "g-missing", status: "completed" }), -32602, "errors: unknown goal id");
+    expectCode(() => callTool("goal_update", { id: goal.id, status: "nope" }), -32602, "errors: bad goal status");
+
+    const status = callTool("status", { includeInstall: false, includeKnowledge: false });
+    must(
+      status &&
+        Array.isArray(status.goals) &&
+        Array.isArray(status.todos) &&
+        status.memory.total === 1 &&
+        status.memory.digestPresent === true &&
+        status.context.total === 1 &&
+        status.install === null,
+      `status: unexpected ${JSON.stringify(status)}`
+    );
+    expectCode(() => callTool("status", { includeInstall: "yes" }), -32602, "errors: status includeInstall must be boolean");
+    expectCode(() => callTool("status", { bogus: 1 }), -32602, "errors: unknown status argument");
   } finally {
     if (savedMemoryDir === undefined) delete process.env.FACTORY_MEMORY_DIR;
     else process.env.FACTORY_MEMORY_DIR = savedMemoryDir;
@@ -1874,6 +2079,8 @@ async function runCheck() {
     else process.env.FACTORY_CONTEXT_DIR = savedContextDir;
     if (savedTodoDir === undefined) delete process.env.FACTORY_TODO_DIR;
     else process.env.FACTORY_TODO_DIR = savedTodoDir;
+    if (savedGoalDir === undefined) delete process.env.FACTORY_GOAL_DIR;
+    else process.env.FACTORY_GOAL_DIR = savedGoalDir;
     fs.rmSync(storeTemp, { recursive: true, force: true });
   }
 
@@ -2007,7 +2214,7 @@ async function runCheck() {
   }
 
   console.log(
-    `check-knowledge-mcp: ok - 11 tools, ${map.skills.length} skills, ${map.modules.length} modules, ${map.stale.length} stale entry(ies); temp folder used for the hash oracle`
+    `check-knowledge-mcp: ok - 17 tools, ${map.skills.length} skills, ${map.modules.length} modules, ${map.stale.length} stale entry(ies); temp folder used for the hash oracle`
   );
 }
 

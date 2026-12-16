@@ -16,19 +16,21 @@ It needs no shell, no git and no dependency. It:
    `~/.agents/skills` folder is always filled, because Codex, OpenCode, Cline
    and other harnesses read it.
 3. Adds a managed `<!-- factory:start -->` block to the harness instruction
-   file, so the harness finds the skills, the MCP server and the CLI fallbacks.
+   file (Claude Code, Codex, Gemini, OpenCode, Copilot and Windsurf), so the
+   harness finds the skills, the MCP server, the status and smoke commands and
+   the CLI fallbacks.
 4. Registers the `factory-knowledge` MCP server with the client CLI where one
    exists, or merges it into the client config file.
 5. Adds session priming for detected harnesses: a SessionStart hook runs
-   `memory-prime.mjs` (global digest plus open project todos) for Claude Code,
-   Codex and Gemini, and OpenCode gets the digest path in its `instructions`.
-   The hook prints the digest and open todos as `additionalContext`; Codex
-   requires trusting the hook once with `/hooks`.
+   `memory-prime.mjs` (global digest plus open project goals and todos) for
+   Claude Code, Codex and Gemini, and OpenCode gets the digest path in its
+   `instructions`. The hook prints the digest, goals and todos as
+   `additionalContext`; Codex requires trusting the hook once with `/hooks`.
 6. Writes `~/.factory/install-manifest.json` for `--uninstall`.
 
 Reinstall is safe: it replaces `scripts/`, `skills/` and `knowledge/` and
 removes skills the new version no longer ships. It keeps `memory/`,
-`context/` and `todo/`.
+`context/`, `todo/` and `goal/`.
 
 | Flag | Effect |
 | --- | --- |
@@ -37,8 +39,8 @@ removes skills the new version no longer ships. It keeps `memory/`,
 | `--link` | Symlink skill folders instead of copying them. |
 | `--skip-mcp` | Do not register the MCP server. |
 | `--skip-verify` | Do not run `check-skills.mjs` after install. |
-| `--uninstall` | Remove placements, managed instruction blocks, MCP entries and priming hooks; keep `memory/`, `context/` and `todo/`. |
-| `--update` | Snapshot `memory/`, `context/` and `todo/` into `~/.factory/backups/`, run `git pull --ff-only` in the source checkout when present, reinstall and run the doctor. |
+| `--uninstall` | Remove placements, managed instruction blocks, MCP entries and priming hooks; keep `memory/`, `context/`, `todo/` and `goal/`. |
+| `--update` | Snapshot `memory/`, `context/`, `todo/` and `goal/` into `~/.factory/backups/`, run `git pull --ff-only` in the source checkout when present, reinstall and run the doctor. |
 | `--dry-run` | Print the plan and write nothing. |
 | `--check` | Run the installer self-test fixtures. |
 
@@ -46,14 +48,18 @@ removes skills the new version no longer ships. It keeps `memory/`,
 | --- | --- | --- | --- |
 | Claude Code | `~/.claude/skills` | `~/.claude/CLAUDE.md` | `claude mcp add` |
 | Shared agents | `~/.agents/skills` | - | - |
-| Copilot | `~/.copilot/skills` | - | `~/.copilot/mcp-config.json` |
+| Copilot | `~/.copilot/skills` | `~/.copilot/copilot-instructions.md` | `~/.copilot/mcp-config.json` |
 | Codex | `~/.codex/skills` | `~/.codex/AGENTS.md` | `~/.codex/config.toml` |
 | OpenCode | `~/.config/opencode/skills` | `~/.config/opencode/AGENTS.md` | `~/.config/opencode/opencode.json` |
 | Cursor | `~/.cursor/skills` | - | `~/.cursor/mcp.json` |
 | Gemini | `~/.gemini/skills` | `~/.gemini/GEMINI.md` | `~/.gemini/settings.json` |
-| Windsurf | `~/.codeium/windsurf/skills` | - | `~/.codeium/windsurf/mcp_config.json` |
+| Windsurf | `~/.codeium/windsurf/skills` | `~/.codeium/windsurf/memories/global_rules.md` | `~/.codeium/windsurf/mcp_config.json` |
 | Continue | `~/.continue/skills` | - | - |
 | Qwen | `~/.qwen/skills` | - | - |
+
+Cursor keeps user-level rules in its settings, and Continue and Qwen have no
+global instruction file, so those harnesses receive skills (Cursor also MCP)
+but no managed instruction block.
 
 Run a script with node from the canonical copy:
 
@@ -73,17 +79,63 @@ node ~/.factory/scripts/doctor.mjs
 
 It checks Node 24+, the canonical copy and manifest, every skill placement,
 the managed instruction blocks, the MCP config entries, memory priming hooks,
-stale knowledge hashes and whether the memory, context and todo folders are
-writable. It exits 1 on a failure. `--json` prints the structured checks and
+stale knowledge hashes and whether the memory, context, todo and goal folders
+are writable. It exits 1 on a failure. `--json` prints the structured checks and
 `--home DIR` checks another home folder. `--fix` re-applies the install to
 restore placements, instruction blocks, MCP entries and priming hooks after
 drift, then re-checks. `--check` runs its own fixture self-test.
 
-## Persistent memory, context and todos
+## Status and harness smoke
+
+`node ~/.factory/scripts/status.mjs` prints one compact factory status: open
+goals and todos for the current folder, memory and digest state, recent
+context, stale knowledge hashes and install health. `--json` prints the object,
+`--no-install` and `--no-knowledge` skip the slower scans, `--project`, `--root`
+and `--home` override paths, and `--check` runs fixtures. The `factory-knowledge`
+MCP server exposes the same object as the `status` tool.
+
+`node ~/.factory/scripts/harness-smoke.mjs` runs one fixed prompt through each
+available CLI harness (Claude Code, OpenCode, Copilot) in a temporary project,
+scores the reply against the result envelope and the expected `analyzing-data`
+route, probes the MCP server's `status` call and session priming with seeded
+memory, goal and todo entries, and writes
+`runs/<date>-harness-smoke/REPORT.md`. Flags: `--list`,
+`--harness claude,opencode,copilot`, `--timeout SECONDS`, `--out DIR`,
+`--no-save`, `--dry-run` and `--check`. A harness whose CLI is missing is
+reported as SKIP.
+
+## Handoff, repo adoption and run records
+
+```bash
+node ~/.factory/scripts/handoff.mjs --summary "Finished the parser slice" --next "Add the CLI flag"
+node ~/.factory/scripts/adopt-repo.mjs [project] [--name NAME] [--verify CMD] [--run-verify]
+node ~/.factory/scripts/run-record.mjs new <slug> --goal TEXT --chain "a -> b" --exit-test TEXT
+```
+
+`handoff.mjs` writes `runs/<date>-handoff/HANDOFF.md` with open goals and todos,
+recent context, memory digest, changed files (`git status --short`) and the
+`Verify:` command from `knowledge/adoption.md`. Flags: `--project DIR`,
+`--out FILE`, `--verify CMD`, `--stdout`, `--json`, `--check`.
+
+`adopt-repo.mjs` detects the stack and verify command, adds the managed
+`<!-- factory:start -->` block to `AGENTS.md` (keeping user text), writes
+`knowledge/adoption.md`, `knowledge/MAP.md`, `knowledge/journal.md`, a starter
+`.repo-map.jsonc`, and adds `runs/` to `.git/info/exclude` in a git repo. It is
+idempotent: existing files are kept. Flags: `--name`, `--verify`, `--run-verify`,
+`--json`, `--check`.
+
+`run-record.mjs` maintains `runs/<id>/RUN.md` for unattended work:
+`new`, `slice`, `status <run> <#> <status> [--evidence TEXT]`, `log <run> TEXT`,
+`report <run> --from FILE` (validates the envelope) and `check <run>` (validates
+the header, chain skills, slice evidence and report). `--check` runs fixtures.
+
+## Persistent memory, context, todos and goals
 
 Memory holds durable facts across sessions and agents. Context holds long text
 outside the context window: command output, logs, documents. Todos hold open
 work for the project folder, so a new session or agent resumes the same list.
+Goals hold durable objectives with an exit test and a next step, so later work
+resumes the same deliverable instead of re-deriving it.
 
 ```bash
 node ~/.factory/scripts/memory.mjs remember "User prefers short replies" --kind preference --scope global
@@ -108,6 +160,15 @@ node ~/.factory/scripts/todo.mjs done <id>
 node ~/.factory/scripts/todo.mjs block <id> --note "waiting on credentials"
 node ~/.factory/scripts/todo.mjs remove <id>
 node ~/.factory/scripts/todo.mjs clear
+
+node ~/.factory/scripts/goal.mjs add "Ship release 1.0" --exit-test "npm test exits 0" --next "Finish changelog"
+node ~/.factory/scripts/goal.mjs list
+node ~/.factory/scripts/goal.mjs update <id> --next "Run release checks"
+node ~/.factory/scripts/goal.mjs block <id> --note "waiting on approval"
+node ~/.factory/scripts/goal.mjs reopen <id>
+node ~/.factory/scripts/goal.mjs done <id> --note "verified"
+node ~/.factory/scripts/goal.mjs remove <id>
+node ~/.factory/scripts/goal.mjs clear
 ```
 
 `remember`, `update`, `forget` and `import` refresh the global digest at
@@ -120,20 +181,28 @@ newest entries within a byte budget (`b`, `kb`, `mb`, `gb` suffixes accepted).
 Todos are JSONL at `~/.factory/todo/todos.jsonl`. A todo id is `t-` plus 8
 hash characters; status is `pending`, `in_progress`, `blocked` or `completed`.
 `todo list` shows open todos for the current project folder; `start`, `done`
-and `block` move one todo, and `clear` removes completed todos. The installer
-primes sessions with the digest and open project todos: Claude Code, Codex and
-Gemini run `node <factory>/scripts/memory-prime.mjs` as a SessionStart hook,
-and OpenCode loads `digest.md` through its `instructions` (its MCP tools cover
-todos). Run
+and `block` move one todo, and `clear` removes completed todos.
+
+Goals are JSONL at `~/.factory/goal/goals.jsonl`. A goal id is `g-` plus 8
+hex characters; status is `active`, `blocked` or `completed`, with an optional
+`exitTest`, `nextStep` and `note`. `goal list` shows open goals for the current
+project folder; `block`, `reopen` and `done` move one goal, and `clear` removes
+completed goals.
+
+The installer primes sessions with the digest plus open project goals and
+todos: Claude Code, Codex and Gemini run `node <factory>/scripts/memory-prime.mjs`
+as a SessionStart hook, and OpenCode loads `digest.md` through its
+`instructions` (its MCP tools cover goals and todos). Run
 `node <factory>/scripts/doctor.mjs --fix` if a config loses the hook.
 
-The `factory-knowledge` MCP server exposes `remember`, `recall`,
+The `factory-knowledge` MCP server exposes `status`, `remember`, `recall`,
 `context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`,
-`todo_update` and `todo_remove`. With no MCP, the CLI is the fallback;
+`todo_update`, `todo_remove`, `goal_add`, `goal_list`, `goal_update`,
+`goal_done` and `goal_remove`. With no MCP, the CLI is the fallback;
 management commands (`update`, `forget`, `digest`, `export`, `import`, `run`,
-`prune`, `start`, `done`, `block`, `clear`) are CLI-only. `FACTORY_HOME`,
-`FACTORY_MEMORY_DIR`, `FACTORY_CONTEXT_DIR` and `FACTORY_TODO_DIR` override the
-default paths. Never store secrets.
+`prune`, `start`, `done`, `block`, `clear`, `reopen`) are CLI-only.
+`FACTORY_HOME`, `FACTORY_MEMORY_DIR`, `FACTORY_CONTEXT_DIR`, `FACTORY_TODO_DIR`
+and `FACTORY_GOAL_DIR` override the default paths. Never store secrets.
 
 ## Quality evals
 
@@ -144,7 +213,15 @@ from the route table. Score replies end to end:
 node scripts/skill-eval.mjs --check                # validate the case file
 node scripts/skill-eval.mjs --sheet <id>           # print the prompt
 node scripts/skill-eval.mjs --score <id> <file>    # score one result envelope
+node scripts/skill-eval.mjs --live                 # run all cases through detected harness CLIs
 ```
+
+`--live` copies the factory into a temporary project per case, runs each
+detected harness CLI (Claude Code, OpenCode, Copilot) without an interactive
+user, scores the reply and writes `runs/<date>-skill-eval-live/REPORT.md`.
+Limit it with `--harness claude,opencode,copilot`, `--case id,id`,
+`--max-cases N`, `--timeout SECONDS`, `--out DIR`, `--no-save` or `--json`.
+A missing CLI is reported as SKIP.
 
 See [evals/README.md](../evals/README.md) for the procedure.
 
@@ -178,9 +255,10 @@ Do not edit a skill inside a harness folder. Edit it in the clone.
 
 ## Knowledge server
 
-The server answers `map`, `search`, `remember`, `recall`, `context_add`,
-`context_search`, `context_get`, `todo_add`, `todo_list`, `todo_update` and
-`todo_remove`. It needs no dependency.
+The server answers `map`, `search`, `status`, `remember`, `recall`,
+`context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`,
+`todo_update`, `todo_remove`, `goal_add`, `goal_list`, `goal_update`, `goal_done`
+and `goal_remove`. It needs no dependency.
 
 ```bash
 node scripts/knowledge-mcp.mjs --check

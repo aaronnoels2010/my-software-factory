@@ -10,8 +10,9 @@ Install, harness setup, the knowledge server and the repo map:
 `node scripts/install.mjs` makes this one portable work environment on any
 computer and any harness: one canonical copy at `~/.factory/`, skills in every
 detected harness folder, a managed instruction block, the `factory-knowledge`
-MCP server registered, and persistent memory, context and todo stores under
-`~/.factory/memory/`, `~/.factory/context/` and `~/.factory/todo/`.
+MCP server registered, and persistent memory, context, todo and goal stores
+under `~/.factory/memory/`, `~/.factory/context/`, `~/.factory/todo/` and
+`~/.factory/goal/`.
 
 ## Start here
 
@@ -74,36 +75,69 @@ re-derive anything about this repo.
   `context.mjs run -- <command>`: it stores the full output, prints a bounded
   summary and keeps the command's exit code. Clean up old entries with
   `context.mjs prune --older-than 30d` or `--max-bytes 10mb`.
+- Open objectives live in the goal store, scoped to the project folder:
+  `goal_add`, `goal_list`, `goal_update`, `goal_done` and `goal_remove`, or
+  `node scripts/goal.mjs` (`add`, `list`, `update`, `block`, `reopen`, `done`,
+  `remove`, `clear`). A goal holds an objective, an exit test, a next step and
+  status `active`, `blocked` or `completed`. List open goals at the start, keep
+  the objective and next step current as you work, mark `blocked` with a note
+  when stopped, and complete a goal only after its exit test is verified.
+  Session priming injects open goals where hooks are supported.
 - Open work lives in the todo store, scoped to the project folder: `todo_add`,
   `todo_list`, `todo_update` and `todo_remove`, or `node scripts/todo.mjs`
   (`add`, `list`, `update`, `start`, `done`, `block`, `remove`, `clear`). Add a
   todo for each slice of multi-step work, mark it `in_progress` before starting,
   and mark it `completed` or `blocked` with a note. Session priming injects open
   todos where hooks are supported.
-- All three stores are MCP tools on `factory-knowledge` (`remember`, `recall`,
-  `context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`,
-  `todo_update`, `todo_remove`), and all fall back to the CLI when MCP is
-  absent; management commands (`update`, `forget`, `digest`, `export`, `import`,
-  `run`, `prune`, `start`, `done`, `block`, `clear`) are CLI-only.
+- The four stores and `status` are MCP tools on `factory-knowledge` (`status`,
+  `remember`, `recall`, `context_add`, `context_search`, `context_get`,
+  `todo_add`, `todo_list`, `todo_update`, `todo_remove`, `goal_add`,
+  `goal_list`, `goal_update`, `goal_done`, `goal_remove`), and all fall back to
+  the CLI when MCP is absent; management commands (`update`, `forget`, `digest`,
+  `export`, `import`, `run`, `prune`, `start`, `done`, `block`, `clear`,
+  `reopen`) are CLI-only.
+- Get one compact picture with `node scripts/status.mjs` (or the `status` MCP
+  tool): open goals and todos, memory digest state, recent context, stale
+  knowledge pages and install health. `--json`, `--no-install` and
+  `--no-knowledge` adjust the output.
+- Prove an installed harness end to end with `node scripts/harness-smoke.mjs`:
+  it runs a fixed prompt in a temporary project through each available CLI
+  harness (Claude Code, OpenCode, Copilot), checks the result envelope and the
+  expected route, probes the MCP `status` call and session priming, and writes
+  `runs/<date>-harness-smoke/REPORT.md`. `--list`, `--harness`, `--dry-run` and
+  `--check` cover planning and self-test.
+- End or pause a session with `node scripts/handoff.mjs --summary ... --next ...`:
+  it writes `runs/<date>-handoff/HANDOFF.md` with open goals and todos, recent
+  context, memory digest, changed files and the verification command.
+- Adopt a repository in one command with
+  `node scripts/adopt-repo.mjs [project]` (or read
+  [adopting-repos](skills/adopting-repos/SKILL.md)): it detects stack and verify
+  command, adds the managed block to `AGENTS.md`, writes `knowledge/adoption.md`,
+  `MAP.md`, `journal.md` and a starter `.repo-map.jsonc`.
+- Unattended work writes `runs/<id>/RUN.md` from
+  [the run record](skills/orchestrating-factory/references/run-record.md). Keep
+  it with `node scripts/run-record.mjs new|slice|status|log|report|check`
+  instead of editing by hand.
 - Check the installed copy, harness folders, instruction blocks, MCP configs,
   memory priming, knowledge hashes and stores with
   `node ~/.factory/scripts/doctor.mjs` (or `node scripts/doctor.mjs` in a
   clone). `--fix` re-applies the install when config drift is found.
 - The installer adds a SessionStart priming hook (`memory-prime.mjs`) for
-  Claude Code, Codex and Gemini that prints the digest and open project todos,
-  and registers the digest in OpenCode's `instructions`; trust the Codex hook
-  once with `/hooks`.
+  Claude Code, Codex and Gemini that prints the digest, open project goals and
+  open project todos, and registers the digest in OpenCode's `instructions`;
+  trust the Codex hook once with `/hooks`.
 - Update an installed copy with `node ~/.factory/scripts/install.mjs --update`:
-  it snapshots `memory/`, `context/` and `todo/`, runs `git pull --ff-only` in
-  the source checkout, reinstalls and runs the doctor.
-- Never store secrets in memory, context, todo or knowledge files.
+  it snapshots `memory/`, `context/`, `todo/` and `goal/`, runs
+  `git pull --ff-only` in the source checkout, reinstalls and runs the doctor.
+- Never store secrets in memory, context, todo, goal or knowledge files.
 
 ## Evals
 
 Routing quality is checked against `evals/routing-golden.json` with
 `node scripts/skill-eval.mjs --check`, `--sheet <id>` and
-`--score <id> <file>`. Add a case when a route row or skill changes. See
-`evals/README.md`.
+`--score <id> <file>`. `--live` runs the prompts through detected harness CLIs
+and writes `runs/<date>-skill-eval-live/REPORT.md`. Add a case when a route row
+or skill changes. See `evals/README.md`.
 
 ## Result block
 
@@ -128,6 +162,7 @@ Read a skill file before you do that job. Do not guess its steps.
 | [writing-communication](skills/writing-communication/SKILL.md) | A non-code message such as an email, update, announcement or summary must be written or rewritten. |
 | [running-meetings](skills/running-meetings/SKILL.md) | A meeting needs an agenda, or notes must record decisions and action items. |
 | [managing-projects](skills/managing-projects/SKILL.md) | Non-code work needs a plan, status report, milestone list, risk list or next actions. |
+| [handing-off-work](skills/handing-off-work/SKILL.md) | A session is ending or pausing, or the user asks for a handoff or where to pick up next. |
 | [mapping-repos](skills/mapping-repos/SKILL.md) | A repository needs its first repo map, or the map is partial or stale. |
 | [navigating-repos](skills/navigating-repos/SKILL.md) | A question asks where code lives, and a repo map exists. |
 | [scoping-tasks](skills/scoping-tasks/SKILL.md) | A request is vague, large, or has no clear end state. |

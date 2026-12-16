@@ -10,7 +10,7 @@ https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices
 
 ```text
 knowledge/     workspace memory, see the section below
-scripts/       check-skills.mjs, check-report.mjs, report-schema.json, skill-eval.mjs, agents.mjs, tiers.json, install.mjs, doctor.mjs, memory-prime.mjs, link-skills.sh, knowledge-mcp.mjs, workspace-store.mjs, memory.mjs, context.mjs, todo.mjs, repo-map-scan.mjs
+scripts/       check-skills.mjs, check-report.mjs, report-schema.json, skill-eval.mjs, agents.mjs, tiers.json, install.mjs, doctor.mjs, memory-prime.mjs, status.mjs, harness-smoke.mjs, handoff.mjs, adopt-repo.mjs, run-record.mjs, link-skills.sh, knowledge-mcp.mjs, workspace-store.mjs, memory.mjs, context.mjs, todo.mjs, goal.mjs, repo-map-scan.mjs
 skills/        one folder per skill
 ```
 
@@ -24,6 +24,7 @@ skills/        one folder per skill
 | [writing-communication](writing-communication/SKILL.md) | Write or rewrite emails, updates, announcements and summaries |
 | [running-meetings](running-meetings/SKILL.md) | Prepare agendas and record decisions and action items |
 | [managing-projects](managing-projects/SKILL.md) | Track goals, milestones, risks and next actions |
+| [handing-off-work](handing-off-work/SKILL.md) | Write a session handoff for the next agent or computer |
 | [writing-docs](writing-docs/SKILL.md) | Write documents against a named standard |
 | [verifying-claims](verifying-claims/SKILL.md) | Prove prose against its sources |
 | [researching-sources](researching-sources/SKILL.md) | Answer from outside libraries, versions or standards |

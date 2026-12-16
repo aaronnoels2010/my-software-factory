@@ -1,4 +1,4 @@
-// File-backed store for persistent memory and stored context.
+// File-backed store for persistent memory, context, todo and goal records.
 // No dependencies, no network. Shared by the CLIs and the knowledge MCP server.
 import fs from "node:fs";
 import path from "node:path";
@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 export const MEMORY_KINDS = ["fact", "preference", "decision", "learning", "note"];
 export const MEMORY_SCOPES = ["global", "project"];
 export const TODO_STATUSES = ["pending", "in_progress", "blocked", "completed"];
+export const GOAL_STATUSES = ["active", "blocked", "completed"];
 const STOP_WORDS = new Set(
   "a an and are as at be by do does did for from has have had how in is it its of on or that the this to was were what when where which who why with".split(" ")
 );
@@ -15,6 +16,8 @@ const MAX_MEMORY_CHARS = 4000;
 const MAX_CONTEXT_BYTES = 5 * 1024 * 1024;
 const MAX_TODO_TITLE_CHARS = 300;
 const MAX_TODO_NOTE_CHARS = 2000;
+const MAX_GOAL_TEXT_CHARS = 500;
+const MAX_GOAL_NOTE_CHARS = 2000;
 
 export function factoryHome(env = process.env) {
   return env.FACTORY_HOME ? path.resolve(env.FACTORY_HOME) : path.join(os.homedir(), ".factory");
@@ -27,6 +30,9 @@ export function contextDir(env = process.env) {
 }
 export function todoDir(env = process.env) {
   return env.FACTORY_TODO_DIR ? path.resolve(env.FACTORY_TODO_DIR) : path.join(factoryHome(env), "todo");
+}
+export function goalDir(env = process.env) {
+  return env.FACTORY_GOAL_DIR ? path.resolve(env.FACTORY_GOAL_DIR) : path.join(factoryHome(env), "goal");
 }
 
 function tokenize(text) {
@@ -663,5 +669,161 @@ export function clearTodos(input = {}, opts = {}) {
   const remaining = entries.filter((entry) => !(entry.status === "completed" && (allProjects || entry.project === project)));
   const removed = entries.length - remaining.length;
   if (removed > 0) writeTodoFile(env, remaining);
+  return { removed, remaining: remaining.length };
+}
+
+// -------------------------------------------------------------------- goal --
+
+function goalPath(env) {
+  return path.join(goalDir(env), "goals.jsonl");
+}
+function readGoalFile(env) {
+  const file = goalPath(env);
+  if (!fs.existsSync(file)) return [];
+  const entries = [];
+  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (entry && typeof entry.id === "string" && typeof entry.objective === "string" && GOAL_STATUSES.includes(entry.status)) {
+        entries.push(entry);
+      }
+    } catch {
+      // Skip a corrupt line; the rest of the list stays readable.
+    }
+  }
+  return entries;
+}
+function writeGoalFile(env, entries) {
+  fs.mkdirSync(goalDir(env), { recursive: true });
+  const file = goalPath(env);
+  const tmp = file + ".tmp-" + process.pid;
+  fs.writeFileSync(tmp, entries.map((entry) => JSON.stringify(entry)).join("\n") + (entries.length ? "\n" : ""));
+  fs.renameSync(tmp, file);
+}
+function goalText(value, field, max, required = false) {
+  if (value === undefined || value === null) {
+    if (required) throw new Error(`\"${field}\" must be a non-empty string`);
+    return "";
+  }
+  if (typeof value !== "string") throw new Error(`\"${field}\" must be a string`);
+  const text = value.trim();
+  if (required && !text) throw new Error(`\"${field}\" must be a non-empty string`);
+  if (text.length > max) throw new Error(`\"${field}\" is ${text.length} chars, max ${max}`);
+  return text;
+}
+function goalProject(opts, input) {
+  return path.resolve(opts.project || input.project || process.cwd());
+}
+
+export function addGoal(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const objective = goalText(input.objective, "objective", MAX_GOAL_TEXT_CHARS, true);
+  const status = input.status || "active";
+  if (!GOAL_STATUSES.includes(status)) throw new Error(`\"status\" must be one of ${GOAL_STATUSES.join(", ")}`);
+  const exitTest = goalText(input.exitTest, "exitTest", MAX_GOAL_TEXT_CHARS);
+  const nextStep = goalText(input.nextStep, "nextStep", MAX_GOAL_TEXT_CHARS);
+  const note = goalText(input.note, "note", MAX_GOAL_NOTE_CHARS);
+  const project = goalProject(opts, input);
+  const entries = readGoalFile(env);
+  let id;
+  do {
+    id = "g-" + crypto.randomBytes(4).toString("hex");
+  } while (entries.some((entry) => entry.id === id));
+  const now = new Date().toISOString();
+  const entry = {
+    id,
+    objective,
+    status,
+    project,
+    ...(exitTest ? { exitTest } : {}),
+    ...(nextStep ? { nextStep } : {}),
+    ...(note ? { note } : {}),
+    createdAt: now,
+    updatedAt: now,
+    ...(status === "completed" ? { completedAt: now } : {}),
+  };
+  entries.push(entry);
+  writeGoalFile(env, entries);
+  return entry;
+}
+
+export function listGoals(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const status = input.status === undefined ? "open" : input.status;
+  const allowed = ["open", "all", ...GOAL_STATUSES];
+  if (!allowed.includes(status)) throw new Error(`\"status\" must be one of ${allowed.join(", ")}`);
+  const allProjects = Boolean(input.allProjects === undefined ? input.all : input.allProjects);
+  const project = goalProject(opts, input);
+  const order = { active: 0, blocked: 1, completed: 2 };
+  const goals = readGoalFile(env)
+    .filter((entry) => {
+      if (!allProjects && entry.project !== project) return false;
+      if (status === "open") return entry.status !== "completed";
+      if (status === "all") return true;
+      return entry.status === status;
+    })
+    .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || String(a.createdAt).localeCompare(String(b.createdAt)) || a.id.localeCompare(b.id));
+  return { project, total: goals.length, goals };
+}
+
+export function updateGoal(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const id = typeof input.id === "string" ? input.id.trim() : "";
+  if (!id) throw new Error('\"id\" is required');
+  const entries = readGoalFile(env);
+  const idx = entries.findIndex((entry) => entry.id === id);
+  if (idx < 0) throw new Error(`goal not found: ${id}`);
+  if (!["objective", "status", "exitTest", "nextStep", "note"].some((field) => input[field] !== undefined)) throw new Error("no fields to update");
+  const cur = entries[idx];
+  const next = { ...cur };
+  if (input.objective !== undefined) next.objective = goalText(input.objective, "objective", MAX_GOAL_TEXT_CHARS, true);
+  if (input.status !== undefined) {
+    if (!GOAL_STATUSES.includes(input.status)) throw new Error(`\"status\" must be one of ${GOAL_STATUSES.join(", ")}`);
+    next.status = input.status;
+  }
+  if (input.exitTest !== undefined) {
+    const exitTest = goalText(input.exitTest, "exitTest", MAX_GOAL_TEXT_CHARS);
+    if (exitTest) next.exitTest = exitTest;
+    else delete next.exitTest;
+  }
+  if (input.nextStep !== undefined) {
+    const nextStep = goalText(input.nextStep, "nextStep", MAX_GOAL_TEXT_CHARS);
+    if (nextStep) next.nextStep = nextStep;
+    else delete next.nextStep;
+  }
+  if (input.note !== undefined) {
+    const note = goalText(input.note, "note", MAX_GOAL_NOTE_CHARS);
+    if (note) next.note = note;
+    else delete next.note;
+  }
+  const now = new Date().toISOString();
+  next.updatedAt = now;
+  if (next.status === "completed" && cur.status !== "completed") next.completedAt = now;
+  if (next.status !== "completed") delete next.completedAt;
+  entries[idx] = next;
+  writeGoalFile(env, entries);
+  return next;
+}
+
+export function removeGoal(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const id = typeof input === "string" ? input : input.id;
+  if (typeof id !== "string" || !id.trim()) throw new Error('\"id\" is required');
+  const entries = readGoalFile(env);
+  const next = entries.filter((entry) => entry.id !== id);
+  if (next.length === entries.length) throw new Error(`goal not found: ${id}`);
+  writeGoalFile(env, next);
+  return { removed: id, remaining: next.length };
+}
+
+export function clearGoals(input = {}, opts = {}) {
+  const env = opts.env || process.env;
+  const allProjects = Boolean(input.allProjects);
+  const project = goalProject(opts, input);
+  const entries = readGoalFile(env);
+  const remaining = entries.filter((entry) => !(entry.status === "completed" && (allProjects || entry.project === project)));
+  const removed = entries.length - remaining.length;
+  if (removed > 0) writeGoalFile(env, remaining);
   return { removed, remaining: remaining.length };
 }

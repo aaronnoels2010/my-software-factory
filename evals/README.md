@@ -22,3 +22,17 @@ ignored. Check the golden set itself with
 
 Expected prompts, chains and outcomes live in `evals/routing-golden.json`. Do
 not show that file to the harness under test.
+
+## Run live through harness CLIs
+
+```bash
+node scripts/skill-eval.mjs --live
+node scripts/skill-eval.mjs --live --harness claude,opencode --case analyze-numbers
+```
+
+`--live` detects the installed harnesses (Claude Code, OpenCode, Copilot), copies
+the factory into a temporary project per case, runs each prompt
+noninteractively, scores the reply with the same rules as `--score`, and writes
+`runs/<date>-skill-eval-live/REPORT.md`. Flags: `--harness`, `--case`,
+`--max-cases`, `--timeout SECONDS`, `--out DIR`, `--no-save`, `--json`. A
+missing CLI is reported as SKIP. This spends tokens in the real harness.

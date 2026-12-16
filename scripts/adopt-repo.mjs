@@ -1,0 +1,345 @@
+#!/usr/bin/env node
+// One-command project adoption: detect the stack, append a managed factory
+// block to AGENTS.md, scaffold knowledge/, record knowledge/adoption.md,
+// add runs/ to .git/info/exclude and write a starter .repo-map.jsonc.
+// Usage:
+//   node scripts/adopt-repo.mjs [project] [--name NAME] [--verify CMD]
+//        [--run-verify] [--json]
+//   node scripts/adopt-repo.mjs --check
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const FACTORY_ROOT = process.env.FACTORY_ROOT ? path.resolve(process.env.FACTORY_ROOT) : path.resolve(HERE, "..");
+const START = "<!-- factory:start -->";
+const END = "<!-- factory:end -->";
+const SKIP_DIRS = new Set([".git", "node_modules", "vendor", "dist", "build", "runs", ".repo-map", "coverage"]);
+const CODE_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".cs", ".rb", ".php", ".swift", ".kt"];
+
+function flag(argv, name) {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+}
+function has(argv, name) {
+  return argv.includes(name);
+}
+function freeArgs(argv) {
+  const withValue = new Set(["--name", "--verify"]);
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith("--")) {
+      if (withValue.has(argv[i])) i++;
+      continue;
+    }
+    out.push(argv[i]);
+  }
+  return out;
+}
+function git(project, args) {
+  const run = spawnSync("git", args, { cwd: project, encoding: "utf8", timeout: 15000 });
+  return run.status === 0 ? (run.stdout || "").trim() : null;
+}
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function findCodeExtensions(project) {
+  const found = new Set();
+  let seen = 0;
+  const walk = (dir, depth) => {
+    if (depth > 8 || seen > 4000) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (seen > 4000) return;
+      if (entry.isDirectory()) {
+        if (!SKIP_DIRS.has(entry.name)) walk(path.join(dir, entry.name), depth + 1);
+      } else if (entry.isFile()) {
+        seen += 1;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (CODE_EXT.includes(ext)) found.add(ext);
+      }
+    }
+  };
+  walk(project, 0);
+  return [...found].sort();
+}
+function detectStack(project) {
+  const parts = [];
+  const pkg = readJson(path.join(project, "package.json"));
+  if (pkg) {
+    let pm = "npm";
+    if (fs.existsSync(path.join(project, "pnpm-lock.yaml"))) pm = "pnpm";
+    else if (fs.existsSync(path.join(project, "yarn.lock"))) pm = "yarn";
+    else if (fs.existsSync(path.join(project, "bun.lock")) || fs.existsSync(path.join(project, "bun.lockb"))) pm = "bun";
+    parts.push(`Node (package.json, ${pm})`);
+  }
+  if (fs.existsSync(path.join(project, "pyproject.toml")) || fs.existsSync(path.join(project, "requirements.txt")) || fs.existsSync(path.join(project, "setup.py"))) parts.push("Python");
+  if (fs.existsSync(path.join(project, "go.mod"))) parts.push("Go (go.mod)");
+  if (fs.existsSync(path.join(project, "Cargo.toml"))) parts.push("Rust (Cargo.toml)");
+  if (fs.existsSync(path.join(project, "pom.xml")) || fs.existsSync(path.join(project, "build.gradle")) || fs.existsSync(path.join(project, "build.gradle.kts"))) parts.push("Java");
+  if (fs.existsSync(path.join(project, "Gemfile"))) parts.push("Ruby (Gemfile)");
+  if (fs.existsSync(path.join(project, "composer.json"))) parts.push("PHP (composer.json)");
+  if (fs.existsSync(path.join(project, "Makefile"))) parts.push("Makefile");
+  if (fs.existsSync(path.join(project, "justfile"))) parts.push("justfile");
+  return parts.length ? parts.join("; ") : "unknown (no stack marker found)";
+}
+function detectVerify(project) {
+  const pkg = readJson(path.join(project, "package.json"));
+  if (pkg && pkg.scripts) {
+    let pm = "npm";
+    if (fs.existsSync(path.join(project, "pnpm-lock.yaml"))) pm = "pnpm";
+    else if (fs.existsSync(path.join(project, "yarn.lock"))) pm = "yarn";
+    else if (fs.existsSync(path.join(project, "bun.lock")) || fs.existsSync(path.join(project, "bun.lockb"))) pm = "bun";
+    for (const name of ["check", "verify", "test", "lint", "build"]) {
+      if (pkg.scripts[name]) return `${pm} run ${name}`;
+    }
+  }
+  const makefile = path.join(project, "Makefile");
+  if (fs.existsSync(makefile) && /^check:/m.test(fs.readFileSync(makefile, "utf8"))) return "make check";
+  const justfile = path.join(project, "justfile");
+  if (fs.existsSync(justfile) && /^check\b/m.test(fs.readFileSync(justfile, "utf8"))) return "just check";
+  if (fs.existsSync(path.join(project, "go.mod"))) return "go test ./...";
+  if (fs.existsSync(path.join(project, "Cargo.toml"))) return "cargo test";
+  if (fs.existsSync(path.join(project, "pytest.ini")) || fs.existsSync(path.join(project, "tox.ini"))) return "pytest";
+  const pyproject = path.join(project, "pyproject.toml");
+  if (fs.existsSync(pyproject) && /pytest/.test(fs.readFileSync(pyproject, "utf8"))) return "pytest";
+  return "(set the command that runs your checks)";
+}
+function readVerify(project) {
+  const file = path.join(project, "knowledge", "adoption.md");
+  if (!fs.existsSync(file)) return "";
+  const match = fs.readFileSync(file, "utf8").match(/^Verify:\s*(.+)$/m);
+  return match ? match[1].trim() : "";
+}
+function projectBlock() {
+  const root = FACTORY_ROOT.replace(/\\/g, "/");
+  return [
+    START,
+    "## Factory work environment",
+    "",
+    `This repository uses the factory work environment at \`${root}\`.`,
+    "Start every request with `triaging-requests` and follow the result envelope in `scripts/report-schema.json`.",
+    `Workspace knowledge lives in \`knowledge/MAP.md\`; adoption details are in \`knowledge/adoption.md\`.`,
+    `Use the \`factory-knowledge\` MCP tools or \`node ${root}/scripts/{status,memory,context,todo,goal,handoff,adopt-repo}.mjs\` for persistent state.`,
+    "Never store secrets in memory, context, todos, goals or knowledge files.",
+    END,
+  ].join("\n");
+}
+function addAgentsBlock(project, actions) {
+  const file = path.join(project, "AGENTS.md");
+  const prev = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  if (prev.includes(START) && prev.includes(END)) {
+    actions.skipped.push("AGENTS.md (managed block already present)");
+    return;
+  }
+  const next = (prev.trimEnd() ? prev.trimEnd() + "\n\n" : "") + projectBlock() + "\n";
+  fs.writeFileSync(file, next);
+  actions.updated.push("AGENTS.md");
+}
+function writeIfMissing(file, content, actions, label = path.basename(file)) {
+  if (fs.existsSync(file)) {
+    actions.skipped.push(label);
+    return false;
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  actions.created.push(label);
+  return true;
+}
+function addGitExclude(project) {
+  const gitDir = git(project, ["rev-parse", "--git-dir"]);
+  if (!gitDir) return "none";
+  const exclude = path.resolve(project, gitDir, "info", "exclude");
+  const prev = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
+  if (!/^runs\/\s*$/m.test(prev)) {
+    fs.mkdirSync(path.dirname(exclude), { recursive: true });
+    fs.appendFileSync(exclude, `${prev && !prev.endsWith("\n") ? "\n" : ""}runs/\n`);
+  }
+  return ".git/info/exclude (runs/)";
+}
+function writeRepoMapConfig(project, actions) {
+  const file = path.join(project, ".repo-map.jsonc");
+  if (fs.existsSync(file)) {
+    actions.skipped.push(".repo-map.jsonc");
+    return false;
+  }
+  const exts = findCodeExtensions(project);
+  if (!exts.length) {
+    actions.skipped.push(".repo-map.jsonc (no code files detected)");
+    return false;
+  }
+  const brace = exts.length === 1 ? `**/*${exts[0]}` : `**/*{${exts.map((ext) => ext.slice(1)).join(",")}}`;
+  const config = {
+    map: "knowledge/repo-map",
+    code: [brace],
+    ignore: ["**/node_modules/**", "**/dist/**", "**/build/**", "**/vendor/**", "runs/**"],
+    cap: { pages: 8, rows: 200, aiFiles: 200 },
+    facets: { files: { glob: brace } },
+    synonyms: {},
+  };
+  fs.writeFileSync(file, JSON.stringify(config, null, 2) + "\n");
+  actions.created.push(".repo-map.jsonc");
+  return true;
+}
+function adoptionText({ project, name, stack, verify, baseline, vcs, exclude }) {
+  return [
+    `# Adoption: ${name}`,
+    "",
+    `Repo:        ${project} (${vcs})`,
+    `Stack:       ${stack}`,
+    `Verify:      ${verify}`,
+    `Baseline:    ${baseline}`,
+    "Protected:   none detected (list paths that must not be edited)",
+    "Runner:      none; the harness runs the loop with orchestrating-factory and the tier agents",
+    "Tiers:       T1/T2/T3 via factory tier agents (scripts/tiers.json)",
+    "Knowledge:   hand-written; knowledge/MAP.md and knowledge/adoption.md",
+    "Tickets:     none detected",
+    `VCS:         ${vcs}`,
+    `Exclude:     ${exclude}`,
+    "",
+  ].join("\n");
+}
+export function adoptRepo(opts = {}) {
+  const project = path.resolve(opts.project || process.cwd());
+  if (!fs.existsSync(project) || !fs.statSync(project).isDirectory()) throw new Error(`project folder not found: ${project}`);
+  const name = opts.name || path.basename(project);
+  const actions = { project, name, created: [], updated: [], skipped: [] };
+  const stack = detectStack(project);
+  const branch = git(project, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const sha = git(project, ["rev-parse", "--short", "HEAD"]);
+  const vcs = branch && sha ? `git - ${branch}, ${sha}` : "none";
+  const exclude = addGitExclude(project);
+  let verify = opts.verify || readVerify(project) || detectVerify(project);
+  let baseline = "not run (pass --run-verify to record it)";
+  if (opts.runVerify && !verify.startsWith("(set ")) {
+    const run = spawnSync(verify, { cwd: project, shell: true, encoding: "utf8", timeout: (opts.verifyTimeout || 120) * 1000, maxBuffer: 4 * 1024 * 1024 });
+    baseline = run.status === 0 ? "pass (exit 0)" : `exit ${run.status === null ? "none" : run.status}${run.signal ? ` (${run.signal})` : ""}`;
+  }
+  addAgentsBlock(project, actions);
+  const knowledge = path.join(project, "knowledge");
+  fs.mkdirSync(knowledge, { recursive: true });
+  const map = `# Map\n\nRepo: ${name}. Adopted ${new Date().toISOString().slice(0, 10)}.\n\nNo modules mapped yet. Run \`node ${FACTORY_ROOT.replace(/\\/g, "/")}/scripts/repo-map-scan.mjs scan\` after editing \`.repo-map.jsonc\`, then fill one row per module:\n\n| Module | Owns | Entry point | Page |\n| --- | --- | --- | --- |\n\nGenerated repo-map pages live in \`knowledge/repo-map/\`; verify them with \`node ${FACTORY_ROOT.replace(/\\/g, "/")}/scripts/repo-map-scan.mjs verify\`.\n`;
+  writeIfMissing(path.join(knowledge, "MAP.md"), map, actions, "knowledge/MAP.md");
+  writeIfMissing(path.join(knowledge, "journal.md"), "# Journal\n\nAppend-only notes, one line per fact. Format: YYYY-MM-DD | <area> | <fact>.\n", actions, "knowledge/journal.md");
+  const adoption = adoptionText({ project, name, stack, verify, baseline, vcs, exclude });
+  const adoptionFile = path.join(knowledge, "adoption.md");
+  if (writeIfMissing(adoptionFile, adoption, actions, "knowledge/adoption.md")) {
+    actions.adoption = adoptionFile;
+  }
+  const repoMap = writeRepoMapConfig(project, actions);
+  if (!fs.existsSync(adoptionFile)) verify = readVerify(project) || verify;
+  return { ...actions, stack, verify, baseline, vcs, exclude, repoMap };
+}
+
+function runCheck() {
+  const problems = [];
+  const must = (ok, message) => {
+    if (!ok) problems.push(message);
+  };
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "factory-adopt-check-"));
+  try {
+    const nodeProject = path.join(temp, "node-app");
+    fs.mkdirSync(path.join(nodeProject, "src"), { recursive: true });
+    fs.writeFileSync(path.join(nodeProject, "package.json"), JSON.stringify({ name: "node-app", scripts: { check: "node check.mjs" } }, null, 2));
+    fs.writeFileSync(path.join(nodeProject, "src", "index.ts"), "export const answer = 42;\n");
+    fs.writeFileSync(path.join(nodeProject, "AGENTS.md"), "# Existing repo\n\nKeep this line.\n");
+    const first = adoptRepo({ project: nodeProject });
+    must(first.stack.includes("Node") && first.verify === "npm run check", `node stack/verify detection failed: ${first.stack} / ${first.verify}`);
+    must(first.created.includes(".repo-map.jsonc") && first.created.includes("knowledge/MAP.md") && first.created.includes("knowledge/journal.md") && first.created.includes("knowledge/adoption.md"), "node scaffold files missing");
+    const agents = fs.readFileSync(path.join(nodeProject, "AGENTS.md"), "utf8");
+    must(agents.includes("Keep this line.") && agents.includes(START) && agents.includes(END), "AGENTS.md block missing or user content lost");
+    const adoption = fs.readFileSync(path.join(nodeProject, "knowledge", "adoption.md"), "utf8");
+    must(adoption.includes("Stack:       Node") && adoption.includes("Verify:      npm run check") && adoption.includes("VCS:         none") && adoption.includes("Exclude:     none"), "adoption fields wrong");
+    const repoMap = JSON.parse(fs.readFileSync(path.join(nodeProject, ".repo-map.jsonc"), "utf8"));
+    must(repoMap.map === "knowledge/repo-map" && repoMap.code[0] === "**/*.ts" && repoMap.facets.files.glob === "**/*.ts", "repo-map config wrong");
+    const scan = spawnSync(process.execPath, [path.join(FACTORY_ROOT, "scripts", "repo-map-scan.mjs"), "scan"], { cwd: nodeProject, encoding: "utf8", timeout: 30000 });
+    must(scan.status === 0, `generated .repo-map.jsonc scan failed: ${scan.stdout} ${scan.stderr}`);
+
+    const again = adoptRepo({ project: nodeProject });
+    must(again.created.length === 0 && again.skipped.some((item) => item.startsWith("AGENTS.md")) && fs.readFileSync(path.join(nodeProject, "AGENTS.md"), "utf8").split(START).length === 2, "second adoption was not idempotent");
+
+    const pyProject = path.join(temp, "py-app");
+    fs.mkdirSync(pyProject, { recursive: true });
+    fs.writeFileSync(path.join(pyProject, "pyproject.toml"), "[project]\nname = \"py-app\"\n[tool.pytest.ini_options]\n");
+    fs.writeFileSync(path.join(pyProject, "main.py"), "print('hi')\n");
+    const py = adoptRepo({ project: pyProject, verify: "python -c 'print(1)'", runVerify: true });
+    must(py.stack.includes("Python") && py.verify === "python -c 'print(1)'" && py.baseline === "pass (exit 0)", `python override/run failed: ${py.stack} / ${py.baseline}`);
+    must(fs.readFileSync(path.join(pyProject, "knowledge", "adoption.md"), "utf8").includes("Baseline:    pass (exit 0)"), "baseline not recorded");
+
+    const unknown = path.join(temp, "empty");
+    fs.mkdirSync(unknown, { recursive: true });
+    const empty = adoptRepo({ project: unknown });
+    must(empty.stack.startsWith("unknown") && empty.verify.startsWith("(set ") && !fs.existsSync(path.join(unknown, ".repo-map.jsonc")), "unknown project handling failed");
+
+    const gitProject = path.join(temp, "git-app");
+    fs.mkdirSync(gitProject, { recursive: true });
+    const init = spawnSync("git", ["init", "-q"], { cwd: gitProject, encoding: "utf8" });
+    if (init.status === 0) {
+      const gitAdopt = adoptRepo({ project: gitProject });
+      const excludeFile = path.join(gitProject, ".git", "info", "exclude");
+      must(gitAdopt.exclude.includes(".git/info/exclude") && fs.readFileSync(excludeFile, "utf8").includes("runs/"), "git exclude not written");
+      adoptRepo({ project: gitProject });
+      must(fs.readFileSync(excludeFile, "utf8").split(/^runs\/$/m).length === 2, "git exclude duplicated");
+    }
+
+    const cli = spawnSync(process.execPath, [fileURLToPath(import.meta.url), nodeProject, "--json"], { encoding: "utf8", timeout: 30000 });
+    must(cli.status === 0 && JSON.parse(cli.stdout).project === nodeProject, `CLI adoption failed: ${cli.stdout} ${cli.stderr}`);
+  } catch (error) {
+    problems.push("exception: " + (error.stack || error));
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+  if (problems.length) {
+    for (const problem of problems) console.error("adopt-repo --check: FAIL " + problem);
+    return 1;
+  }
+  console.log("adopt-repo --check: ok - stack/verify detection, AGENTS block, knowledge skeleton, repo-map config, git exclude, idempotence and CLI fixtures pass");
+  return 0;
+}
+
+function main(argv) {
+  if (has(argv, "--check")) return runCheck();
+  if (has(argv, "--help") || has(argv, "-h")) {
+    console.log("usage: node scripts/adopt-repo.mjs [project] [--name NAME] [--verify CMD] [--run-verify] [--json] | --check");
+    return 0;
+  }
+  const project = freeArgs(argv)[0] || process.cwd();
+  const result = adoptRepo({
+    project,
+    name: flag(argv, "--name"),
+    verify: flag(argv, "--verify"),
+    runVerify: has(argv, "--run-verify"),
+  });
+  if (has(argv, "--json")) console.log(JSON.stringify(result, null, 2));
+  else {
+    console.log(`Adopted ${result.project} (${result.stack})`);
+    console.log(`verify: ${result.verify}${result.baseline.startsWith("pass") || result.baseline.startsWith("exit") ? ` -> ${result.baseline}` : ""}`);
+    for (const item of result.created) console.log(`created: ${item}`);
+    for (const item of result.updated) console.log(`updated: ${item}`);
+    for (const item of result.skipped) console.log(`skipped: ${item}`);
+    console.log("next: run mapping-repos, then node <factory>/scripts/agents.mjs write if this repo wants the tier agents");
+  }
+  return 0;
+}
+
+const isMain = process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
+if (isMain || process.argv[1]?.endsWith("adopt-repo.mjs")) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (error) {
+    console.error("adopt-repo: " + (error.stack || error));
+    process.exitCode = 1;
+  }
+}
+export { runCheck as checkAdoptRepo, detectStack, detectVerify };

@@ -1,9 +1,10 @@
 # knowledge-mcp
 
 Purpose: answers "where does X live?" and "which pages are stale?" from
-`knowledge/`, `skills/` and `runs/`, and exposes the persistent memory, context
-and todo stores, so a cold agent orients with fewer reads, keeps long output
-out of the context window and resumes open work.
+`knowledge/`, `skills/` and `runs/`, and exposes the persistent memory, context,
+todo and goal stores plus the status dashboard, so a cold agent orients with
+fewer reads, keeps long output out of the context window and resumes open
+work.
 
 Entry points:
 
@@ -14,7 +15,8 @@ Invariants:
 
 - Markdown is the only truth for repo knowledge. The server never writes to the
   repo and never uses the network. Store tools write only under
-  `~/.factory/memory/`, `~/.factory/context/` and `~/.factory/todo/`.
+  `~/.factory/memory/`, `~/.factory/context/`, `~/.factory/todo/` and
+  `~/.factory/goal/`.
 - Modules and decisions come from `MAP.md`; skills and runs are computed per call.
 - Every read resolves through `realpath`; a path outside the repo root is refused.
 - Canonical trees are indexed before any alias, so an alias cannot hide a record.
@@ -24,14 +26,16 @@ Invariants:
   and 2 to `search`. With no config, both replies are unchanged.
 - `search` names the tier it used. `tier: 2` reads code bodies and sets
   `truncated` when it stops at the cap.
-- Eleven tools: `map`, `search`, `remember`, `recall`, `context_add`,
-  `context_search`, `context_get`, `todo_add`, `todo_list`, `todo_update`,
-  `todo_remove`. The last nine delegate to `scripts/workspace-store.mjs`; bad
-  arguments return `-32602`.
+- Seventeen tools: `map`, `search`, `status`, `remember`, `recall`,
+  `context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`,
+  `todo_update`, `todo_remove`, `goal_add`, `goal_list`, `goal_update`,
+  `goal_done`, `goal_remove`. The fourteen store tools delegate to
+  `scripts/workspace-store.mjs`, `status` is built by `scripts/status.mjs`, and
+  bad arguments return `-32602`.
 
 Guard: `node scripts/knowledge-mcp.mjs --check` covers the protocol, map, search,
-the token budget, hash vectors, aliases, staleness and temp-folder fixtures for
-memory, context and todos.
+status, the token budget, hash vectors, aliases, staleness and temp-folder
+fixtures for memory, context, todos and goals.
 
 Gotchas:
 
@@ -40,5 +44,7 @@ Gotchas:
 - `map` with no scope returns the full inventory, about 1,600 estimated tokens.
   Scope it when the agent needs a small payload.
 - A stale page is reported, not fixed. Read the code, then correct the page.
+- `status` runs the install check and knowledge scan by default; pass
+  `includeInstall: false` or `includeKnowledge: false` to keep it small.
 
-Basis: scripts/knowledge-mcp.mjs@847acee78f30, opencode.jsonc@04945a3490f8
+Basis: scripts/knowledge-mcp.mjs@b26861f4455b, scripts/status.mjs@42685a7d70df, opencode.jsonc@04945a3490f8
