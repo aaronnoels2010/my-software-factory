@@ -131,7 +131,8 @@ function projectBlock() {
     `This repository uses the factory work environment at \`${root}\`.`,
     "Start every request with `triaging-requests` and follow the result envelope in `scripts/report-schema.json`.",
     `Workspace knowledge lives in \`knowledge/MAP.md\`; adoption details are in \`knowledge/adoption.md\`.`,
-    `Use the \`factory-knowledge\` MCP tools or \`node ${root}/scripts/{status,memory,context,todo,goal,handoff,adopt-repo}.mjs\` for persistent state.`,
+    `Use the \`factory-knowledge\` MCP tools or \`node ${root}/scripts/{status,memory,context,todo,goal,handoff,adopt-repo,guard}.mjs\` for persistent state.`,
+    `Before a write or outward command, run \`node ${root}/scripts/guard.mjs -- <command>\`; it enforces the \`Level:\` and \`Protected:\` lines in \`knowledge/adoption.md\`. Adoption installs \`.git/hooks/pre-commit\` and \`.git/hooks/pre-push\` guards calling the same script.`,
     "Never store secrets in memory, context, todos, goals or knowledge files.",
     END,
   ].join("\n");
@@ -156,6 +157,32 @@ function writeIfMissing(file, content, actions, label = path.basename(file)) {
   fs.writeFileSync(file, content);
   actions.created.push(label);
   return true;
+}
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+function installGitGuards(project, actions) {
+  const gitDir = git(project, ["rev-parse", "--git-dir"]);
+  if (!gitDir) return;
+  const guard = path.join(FACTORY_ROOT, "scripts", "guard.mjs").replace(/\\/g, "/");
+  const hooks = { "pre-commit": "--staged", "pre-push": "--pre-push" };
+  for (const [name, mode] of Object.entries(hooks)) {
+    const hookFile = path.resolve(project, gitDir, "hooks", name);
+    const body = `#!/bin/sh\n# factory-guard (adopt-repo.mjs)\nexec node ${shellQuote(guard)} ${mode} --project ${shellQuote(project)}\n`;
+    if (fs.existsSync(hookFile)) {
+      const prev = fs.readFileSync(hookFile, "utf8");
+      if (prev.includes("factory-guard (adopt-repo.mjs)")) {
+        actions.skipped.push(`git hook ${name}`);
+        continue;
+      }
+      actions.skipped.push(`git hook ${name} (existing user hook left untouched)`);
+      continue;
+    }
+    fs.mkdirSync(path.dirname(hookFile), { recursive: true });
+    fs.writeFileSync(hookFile, body, { mode: 0o755 });
+    fs.chmodSync(hookFile, 0o755);
+    actions.created.push(`git hook ${name} (factory-guard)`);
+  }
 }
 function addGitExclude(project) {
   const gitDir = git(project, ["rev-parse", "--git-dir"]);
@@ -199,6 +226,7 @@ function adoptionText({ project, name, stack, verify, baseline, vcs, exclude }) 
     `Repo:        ${project} (${vcs})`,
     `Stack:       ${stack}`,
     `Verify:      ${verify}`,
+    `Level:       L1`,
     `Baseline:    ${baseline}`,
     "Protected:   none detected (list paths that must not be edited)",
     "Runner:      none; the harness runs the loop with orchestrating-factory and the tier agents",
@@ -220,6 +248,7 @@ export function adoptRepo(opts = {}) {
   const sha = git(project, ["rev-parse", "--short", "HEAD"]);
   const vcs = branch && sha ? `git - ${branch}, ${sha}` : "none";
   const exclude = addGitExclude(project);
+  installGitGuards(project, actions);
   let verify = opts.verify || readVerify(project) || detectVerify(project);
   let baseline = "not run (pass --run-verify to record it)";
   if (opts.runVerify && !verify.startsWith("(set ")) {
@@ -259,8 +288,9 @@ function runCheck() {
     must(first.created.includes(".repo-map.jsonc") && first.created.includes("knowledge/MAP.md") && first.created.includes("knowledge/journal.md") && first.created.includes("knowledge/adoption.md"), "node scaffold files missing");
     const agents = fs.readFileSync(path.join(nodeProject, "AGENTS.md"), "utf8");
     must(agents.includes("Keep this line.") && agents.includes(START) && agents.includes(END), "AGENTS.md block missing or user content lost");
+    must(agents.includes("guard.mjs") && agents.includes("Level:") && agents.includes("Protected:"), "AGENTS.md block misses the guard clue");
     const adoption = fs.readFileSync(path.join(nodeProject, "knowledge", "adoption.md"), "utf8");
-    must(adoption.includes("Stack:       Node") && adoption.includes("Verify:      npm run check") && adoption.includes("VCS:         none") && adoption.includes("Exclude:     none"), "adoption fields wrong");
+    must(adoption.includes("Stack:       Node") && adoption.includes("Verify:      npm run check") && adoption.includes("Level:       L1") && adoption.includes("VCS:         none") && adoption.includes("Exclude:     none"), "adoption fields wrong");
     const repoMap = JSON.parse(fs.readFileSync(path.join(nodeProject, ".repo-map.jsonc"), "utf8"));
     must(repoMap.map === "knowledge/repo-map" && repoMap.code[0] === "**/*.ts" && repoMap.facets.files.glob === "**/*.ts", "repo-map config wrong");
     const scan = spawnSync(process.execPath, [path.join(FACTORY_ROOT, "scripts", "repo-map-scan.mjs"), "scan"], { cwd: nodeProject, encoding: "utf8", timeout: 30000 });
@@ -289,7 +319,13 @@ function runCheck() {
       const gitAdopt = adoptRepo({ project: gitProject });
       const excludeFile = path.join(gitProject, ".git", "info", "exclude");
       must(gitAdopt.exclude.includes(".git/info/exclude") && fs.readFileSync(excludeFile, "utf8").includes("runs/"), "git exclude not written");
-      adoptRepo({ project: gitProject });
+      const preCommit = path.join(gitProject, ".git", "hooks", "pre-commit");
+      const prePush = path.join(gitProject, ".git", "hooks", "pre-push");
+      must(fs.existsSync(preCommit) && fs.existsSync(prePush), "git guard hooks not installed");
+      must(fs.readFileSync(preCommit, "utf8").includes("guard.mjs") && fs.readFileSync(preCommit, "utf8").includes("--staged") && fs.readFileSync(prePush, "utf8").includes("--pre-push"), "git guard hook contents wrong");
+      must((fs.statSync(preCommit).mode & 0o111) !== 0 && (fs.statSync(prePush).mode & 0o111) !== 0, "git guard hooks not executable");
+      const second = adoptRepo({ project: gitProject });
+      must(second.skipped.some((item) => item.includes("git hook pre-commit")) && second.skipped.some((item) => item.includes("git hook pre-push")), "git guard hooks not idempotent");
       must(fs.readFileSync(excludeFile, "utf8").split(/^runs\/$/m).length === 2, "git exclude duplicated");
     }
 

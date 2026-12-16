@@ -2,7 +2,7 @@
 // SessionStart hook output: refresh the global memory digest and print it plus
 // open goals and todos for this folder as additionalContext. Claude Code, Codex and Gemini
 // hook events accept this JSON; an empty store prints {} so the hook stays silent.
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,34 @@ import { digestMemory, addGoal, listGoals, updateGoal, addTodo, listTodos, updat
 
 function clipNote(note) {
   return note.length > 200 ? note.slice(0, 197) + "..." : note;
+}
+function clipText(text, max) {
+  return text.length > max ? text.slice(0, Math.max(0, max - 35)).trimEnd() + "\n... (trimmed for priming)" : text;
+}
+function latestHandoff(project) {
+  const runs = join(project, "runs");
+  if (!existsSync(runs)) return null;
+  let entries;
+  try {
+    entries = readdirSync(runs, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const dirs = entries
+    .filter((entry) => entry.isDirectory() && entry.name.endsWith("-handoff"))
+    .map((entry) => entry.name)
+    .sort()
+    .reverse();
+  for (const name of dirs) {
+    const file = join(runs, name, "HANDOFF.md");
+    if (!existsSync(file)) continue;
+    try {
+      return { path: file, text: readFileSync(file, "utf8").trim() };
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export function prime(env = process.env, opts = {}) {
@@ -28,8 +56,15 @@ export function prime(env = process.env, opts = {}) {
     todos = [];
   }
   const sections = [];
+  const handoff = latestHandoff(project);
+  if (handoff) {
+    sections.push(
+      `Factory latest handoff (${handoff.path}). Read it as the starting point for this project; read the file for the full handoff.\n\n${clipText(handoff.text, 2400)}`
+    );
+  }
   if (result.count) {
-    sections.push(`Factory memory digest (${result.path}). Treat it as reference; use memory recall for more.\n\n${result.text}`);
+    const digest = clipText(result.text, 3000);
+    sections.push(`Factory memory digest (${result.path}). Treat it as reference; use memory recall for more.\n\n${digest}`);
   }
   if (goals.length) {
     const shown = goals.slice(0, 20);
@@ -116,11 +151,27 @@ function main(argv) {
       if (!String(goalOnly.hookSpecificOutput?.additionalContext || "").includes("Ship portable goals")) {
         throw new Error(`goal-only priming failed: ${JSON.stringify(goalOnly)}`);
       }
+      const handoffProject = join(dir, "handoff-project");
+      mkdirSync(join(handoffProject, "runs", "20261215-handoff"), { recursive: true });
+      writeFileSync(join(handoffProject, "runs", "20261215-handoff", "HANDOFF.md"), "# Session handoff\n\nSummary: finished the first API slice\nNext: run the final checks\n");
+      const emptyStores = { FACTORY_MEMORY_DIR: join(dir, "empty-memory"), FACTORY_TODO_DIR: join(dir, "empty-todos"), FACTORY_GOAL_DIR: join(dir, "empty-goals") };
+      const handoffOut = prime(emptyStores, { project: handoffProject });
+      const handoffCtx = handoffOut.hookSpecificOutput && handoffOut.hookSpecificOutput.additionalContext;
+      if (typeof handoffCtx !== "string" || !handoffCtx.includes("Factory latest handoff") || !handoffCtx.includes("finished the first API slice") || !handoffCtx.includes("run the final checks") || !handoffCtx.includes("20261215-handoff")) {
+        throw new Error(`prime missed the latest handoff: ${JSON.stringify(handoffOut)}`);
+      }
+      mkdirSync(join(handoffProject, "runs", "20261216-handoff"), { recursive: true });
+      writeFileSync(join(handoffProject, "runs", "20261216-handoff", "HANDOFF.md"), "# Session handoff\n\nSummary: newer handoff wins\nNext: verify\n");
+      const newer = prime(emptyStores, { project: handoffProject });
+      const newerCtx = String(newer.hookSpecificOutput?.additionalContext || "");
+      if (!newerCtx.includes("newer handoff wins") || newerCtx.includes("finished the first API slice")) {
+        throw new Error(`prime picked the wrong handoff: ${JSON.stringify(newer)}`);
+      }
       updateTodo({ id: todo.id, status: "completed" }, { env: { FACTORY_TODO_DIR: todoDir } });
       updateGoal({ id: goal.id, status: "completed" }, { env: { FACTORY_GOAL_DIR: goalDir } });
       const doneOnly = JSON.stringify(prime({ FACTORY_MEMORY_DIR: join(dir, "empty-memory"), FACTORY_TODO_DIR: todoDir, FACTORY_GOAL_DIR: goalDir }, { project: dir }));
       if (doneOnly !== "{}") throw new Error(`completed goals and todos must not prime: ${doneOnly}`);
-      console.log("memory-prime --check: ok - empty, memory, goal, todo and completed SessionStart fixtures pass");
+      console.log("memory-prime --check: ok - empty, memory, goal, todo, handoff and completed SessionStart fixtures pass");
       return 0;
     } catch (error) {
       console.error("memory-prime --check: " + error.message);

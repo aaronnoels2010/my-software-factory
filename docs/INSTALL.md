@@ -26,7 +26,9 @@ It needs no shell, no git and no dependency. It:
    Claude Code, Codex and Gemini, and OpenCode gets the digest path in its
    `instructions`. The hook prints the digest, goals and todos as
    `additionalContext`; Codex requires trusting the hook once with `/hooks`.
-6. Writes `~/.factory/install-manifest.json` for `--uninstall`.
+6. Adds guard hooks for Claude Code (PreToolUse), Codex (PreToolUse) and Gemini
+   (BeforeTool) that call `guard.mjs --hook` before shell and file-write tools.
+7. Writes `~/.factory/install-manifest.json` for `--uninstall`.
 
 Reinstall is safe: it replaces `scripts/`, `skills/` and `knowledge/` and
 removes skills the new version no longer ships. It keeps `memory/`,
@@ -39,7 +41,7 @@ removes skills the new version no longer ships. It keeps `memory/`,
 | `--link` | Symlink skill folders instead of copying them. |
 | `--skip-mcp` | Do not register the MCP server. |
 | `--skip-verify` | Do not run `check-skills.mjs` after install. |
-| `--uninstall` | Remove placements, managed instruction blocks, MCP entries and priming hooks; keep `memory/`, `context/`, `todo/` and `goal/`. |
+| `--uninstall` | Remove placements, managed instruction blocks, MCP entries, priming hooks and guard hooks; keep `memory/`, `context/`, `todo/` and `goal/`. |
 | `--update` | Snapshot `memory/`, `context/`, `todo/` and `goal/` into `~/.factory/backups/`, run `git pull --ff-only` in the source checkout when present, reinstall and run the doctor. |
 | `--dry-run` | Print the plan and write nothing. |
 | `--check` | Run the installer self-test fixtures. |
@@ -79,11 +81,12 @@ node ~/.factory/scripts/doctor.mjs
 
 It checks Node 24+, the canonical copy and manifest, every skill placement,
 the managed instruction blocks, the MCP config entries, memory priming hooks,
-stale knowledge hashes and whether the memory, context, todo and goal folders
-are writable. It exits 1 on a failure. `--json` prints the structured checks and
-`--home DIR` checks another home folder. `--fix` re-applies the install to
-restore placements, instruction blocks, MCP entries and priming hooks after
-drift, then re-checks. `--check` runs its own fixture self-test.
+guard hooks, stale knowledge hashes and whether the memory, context, todo and
+goal folders are writable. It exits 1 on a failure. `--json` prints the
+structured checks and `--home DIR` checks another home folder. `--fix`
+re-applies the install to restore placements, instruction blocks, MCP entries,
+priming hooks and guard hooks after drift, then re-checks. `--check` runs its
+own fixture self-test.
 
 ## Status and harness smoke
 
@@ -110,19 +113,40 @@ reported as SKIP.
 node ~/.factory/scripts/handoff.mjs --summary "Finished the parser slice" --next "Add the CLI flag"
 node ~/.factory/scripts/adopt-repo.mjs [project] [--name NAME] [--verify CMD] [--run-verify]
 node ~/.factory/scripts/run-record.mjs new <slug> --goal TEXT --chain "a -> b" --exit-test TEXT
+node ~/.factory/scripts/guard.mjs [--project DIR] [--level L0|L1|L2] -- <command>
+node ~/.factory/scripts/guard.mjs [--project DIR] [--level L0|L1|L2] --path FILE
+node ~/.factory/scripts/guard.mjs --hook   # JSON on stdin from a harness hook
+node ~/.factory/scripts/guard.mjs --staged --project DIR
+node ~/.factory/scripts/guard.mjs --pre-push --project DIR
 ```
 
 `handoff.mjs` writes `runs/<date>-handoff/HANDOFF.md` with open goals and todos,
 recent context, memory digest, changed files (`git status --short`) and the
-`Verify:` command from `knowledge/adoption.md`. Flags: `--project DIR`,
-`--out FILE`, `--verify CMD`, `--stdout`, `--json`, `--check`.
+`Verify:` command from `knowledge/adoption.md`. Secret values in the summary,
+next step and verify command are redacted. The latest project handoff is
+injected at session start where priming hooks are supported. Flags:
+`--project DIR`, `--out FILE`, `--verify CMD`, `--stdout`, `--json`, `--check`.
 
 `adopt-repo.mjs` detects the stack and verify command, adds the managed
 `<!-- factory:start -->` block to `AGENTS.md` (keeping user text), writes
-`knowledge/adoption.md`, `knowledge/MAP.md`, `knowledge/journal.md`, a starter
-`.repo-map.jsonc`, and adds `runs/` to `.git/info/exclude` in a git repo. It is
-idempotent: existing files are kept. Flags: `--name`, `--verify`, `--run-verify`,
-`--json`, `--check`.
+`knowledge/adoption.md` (with `Level:` and `Protected:`), `knowledge/MAP.md`,
+`knowledge/journal.md`, a starter `.repo-map.jsonc`, adds `runs/` to
+`.git/info/exclude`, and installs executable `.git/hooks/pre-commit` and
+`.git/hooks/pre-push` guards in a git repo. Existing user hooks are left
+untouched. It is idempotent: existing files are kept.
+Flags: `--name`, `--verify`, `--run-verify`, `--json`, `--check`.
+
+`guard.mjs` checks a command or file path before the act. It blocks acts above
+the session level (L0 write, L1 local commit, L2 outward), writes to paths
+listed under `Protected:` in `knowledge/adoption.md` (globs or prefixes; `none`
+ignored), and arguments that look like secrets. L1 blocks push, merge, deploy
+and publish. `--path FILE` checks one write target; otherwise pass the command
+after `--`. Exit status 2 means blocked; `--json` prints the decision.
+`--hook` reads the tool event from stdin and blocks shell commands, file
+writes and Codex `apply_patch` targets through the same checks; the installer
+registers it as a pre-tool hook in Claude Code, Codex and Gemini. `--staged`
+checks staged git files and `--pre-push` blocks an outward push; adopt-repo
+installs both as git hooks.
 
 `run-record.mjs` maintains `runs/<id>/RUN.md` for unattended work:
 `new`, `slice`, `status <run> <#> <status> [--evidence TEXT]`, `log <run> TEXT`,
@@ -145,11 +169,15 @@ node ~/.factory/scripts/memory.mjs forget <id>
 node ~/.factory/scripts/memory.mjs digest
 node ~/.factory/scripts/memory.mjs export --file memories.jsonl
 node ~/.factory/scripts/memory.mjs import --file memories.jsonl
+node ~/.factory/scripts/memory.mjs prune --older-than 30d
+node ~/.factory/scripts/memory.mjs prune --max-entries 500
+node ~/.factory/scripts/memory.mjs compact
 
-node ~/.factory/scripts/context.mjs add --label build < build.log
+node ~/.factory/scripts/context.mjs add --ttl 7d --label build < build.log
 node ~/.factory/scripts/context.mjs search "error"
 node ~/.factory/scripts/context.mjs show <id>
 node ~/.factory/scripts/context.mjs run --label tests -- npm test
+node ~/.factory/scripts/context.mjs prune --expired
 node ~/.factory/scripts/context.mjs prune --older-than 30d
 node ~/.factory/scripts/context.mjs prune --max-bytes 10mb
 
@@ -174,10 +202,18 @@ node ~/.factory/scripts/goal.mjs clear
 `remember`, `update`, `forget` and `import` refresh the global digest at
 `~/.factory/memory/digest.md` (preferences first, capped at 6000 characters).
 Harnesses read that file before opening the full store. `export` prints JSONL;
-`import` merges by id and skips duplicates. `context run` stores the full
-combined stdout/stderr, prints a bounded preview and exits with the command's
-code. `context prune` removes entries older than a number of days or keeps the
-newest entries within a byte budget (`b`, `kb`, `mb`, `gb` suffixes accepted).
+`import` merges by id and skips duplicates. `memory prune` drops entries older
+than a number of days or beyond an entry cap; `memory compact` removes project
+entries that duplicate global text, and a project entry that repeats global
+text is flagged with `conflictWith` while recall prefers the project copy.
+`context run` stores the full combined stdout/stderr, prints a bounded preview
+and exits with the command's code. Secrets are redacted from memory, context
+and handoff text, and memory writes refuse secret-looking values. `context`
+entries accept `--ttl DAYS` (or `FACTORY_CONTEXT_TTL_DAYS`), expire after that
+window, and `context prune` removes expired entries, entries older than a
+number of days, or keeps the newest entries within a byte budget (`b`, `kb`,
+`mb`, `gb` suffixes accepted). Store writes use a lock file and wait when
+another agent is writing (`FACTORY_LOCK_TIMEOUT_MS`).
 Todos are JSONL at `~/.factory/todo/todos.jsonl`. A todo id is `t-` plus 8
 hash characters; status is `pending`, `in_progress`, `blocked` or `completed`.
 `todo list` shows open todos for the current project folder; `start`, `done`
@@ -189,8 +225,8 @@ hex characters; status is `active`, `blocked` or `completed`, with an optional
 project folder; `block`, `reopen` and `done` move one goal, and `clear` removes
 completed goals.
 
-The installer primes sessions with the digest plus open project goals and
-todos: Claude Code, Codex and Gemini run `node <factory>/scripts/memory-prime.mjs`
+The installer primes sessions with the latest handoff, digest plus open project
+goals and todos: Claude Code, Codex and Gemini run `node <factory>/scripts/memory-prime.mjs`
 as a SessionStart hook, and OpenCode loads `digest.md` through its
 `instructions` (its MCP tools cover goals and todos). Run
 `node <factory>/scripts/doctor.mjs --fix` if a config loses the hook.

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Store long text outside the context window and retrieve only what is needed.
 // Usage:
-//   command | node scripts/context.mjs add [--label NAME]
-//   node scripts/context.mjs add --file path [--label NAME]
+//   command | node scripts/context.mjs add [--label NAME] [--ttl DAYS]
+//   node scripts/context.mjs add --file path [--label NAME] [--ttl DAYS]
 //   node scripts/context.mjs search <query> [--id ID] [--limit N]
 //   node scripts/context.mjs show <id> [--offset N] [--lines N]
 //   node scripts/context.mjs list
-//   node scripts/context.mjs run [--label NAME] -- <command...>
-//   node scripts/context.mjs prune [--older-than 30d] [--max-bytes 10mb]
+//   node scripts/context.mjs run [--label NAME] [--ttl DAYS] -- <command...>
+//   node scripts/context.mjs prune [--expired] [--older-than 30d] [--max-bytes 10mb]
 //   node scripts/context.mjs --check
 import fs from "node:fs";
 import os from "node:os";
@@ -52,12 +52,16 @@ function main(argv) {
     if (file) text = fs.readFileSync(file, "utf8");
     else if (!process.stdin.isTTY) text = fs.readFileSync(0, "utf8");
     if (text === undefined) throw new Error("no input: pipe text, or pass --file <path>");
-    const reply = addContext(text, { label: flag(argv, "--label") || "" });
+    const ttlRaw = flag(argv, "--ttl");
+    const reply = addContext(text, {
+      label: flag(argv, "--label") || "",
+      ttlDays: ttlRaw === undefined ? undefined : parseDays(ttlRaw, "--ttl"),
+    });
     if (has(argv, "--json")) {
       console.log(JSON.stringify(reply, null, 2));
       return 0;
     }
-    console.log(`Stored context ${reply.id}${reply.label ? ` (${reply.label})` : ""}: ${reply.bytes} bytes, ${reply.lines} lines`);
+    console.log(`Stored context ${reply.id}${reply.label ? ` (${reply.label})` : ""}: ${reply.bytes} bytes, ${reply.lines} lines${reply.redacted ? ` (${reply.redacted} secret value(s) redacted)` : ""}`);
     if (reply.preview) console.log(reply.preview);
     console.log(`hint: ${reply.hint}`);
     return 0;
@@ -121,11 +125,12 @@ function main(argv) {
     if (result.stdout) parts.push(result.stdout.trimEnd());
     if (result.stderr) parts.push((result.stdout ? "--- stderr ---\n" : "") + result.stderr.trimEnd());
     const body = parts.join("\n") || "(no output)";
-    const reply = addContext(body, { label });
+    const ttlRaw = flag(optionArgs, "--ttl");
+    const reply = addContext(body, { label, ttlDays: ttlRaw === undefined ? undefined : parseDays(ttlRaw, "--ttl") });
     const statusText = result.signal ? `signal ${result.signal}` : `exit ${result.status}`;
     if (has(optionArgs, "--json")) console.log(JSON.stringify({ ...reply, exitCode: result.status, signal: result.signal }, null, 2));
     else {
-      console.log(`Command ${statusText}; stored context ${reply.id}${reply.label ? ` (${reply.label})` : ""}: ${reply.bytes} bytes, ${reply.lines} lines`);
+      console.log(`Command ${statusText}; stored context ${reply.id}${reply.label ? ` (${reply.label})` : ""}: ${reply.bytes} bytes, ${reply.lines} lines${reply.redacted ? ` (${reply.redacted} secret value(s) redacted)` : ""}`);
       if (reply.preview) console.log(reply.preview);
       console.log(`hint: ${reply.hint}`);
     }
@@ -133,6 +138,7 @@ function main(argv) {
   }
   if (cmd === "prune") {
     const reply = pruneContext({
+      expired: has(argv, "--expired"),
       olderThanDays: parseDays(flag(argv, "--older-than"), "--older-than"),
       maxBytes: parseSize(flag(argv, "--max-bytes"), "--max-bytes"),
     });
@@ -236,6 +242,34 @@ function runCheck() {
     check("CLI prune accepts --max-bytes", cliPrune.status === 0 && /Pruned 2 context entries/.test(cliPrune.stdout), cliPrune.stderr);
     const cliPruneArgs = run(["prune"]);
     check("CLI prune requires a limit", cliPruneArgs.status !== 0);
+
+    const guardEnvRoot = path.join(root, "guard");
+    const guardEnv = { ...env, FACTORY_CONTEXT_DIR: guardEnvRoot };
+    const secretText = "request failed password=hunter2 api_key=sk-abcdefghijklmnopqrstuvwxyz123456";
+    const guarded = addContext(secretText, { label: "secret-log", env: guardEnv });
+    const guardedFile = fs.readFileSync(path.join(guardEnvRoot, guarded.id + ".json"), "utf8");
+    check("context add redacts secrets before writing", guarded.redacted === 2 && !guardedFile.includes("hunter2") && !guardedFile.includes("sk-abcdefghijklmnopqrstuvwxyz") && guardedFile.includes("[REDACTED:"), guardedFile);
+    const cliRedact = run(["add", "--label", "cli-secret"], "password=hunter2\n");
+    check("CLI add reports redaction", cliRedact.status === 0 && /secret value\(s\) redacted/.test(cliRedact.stdout) && !cliRedact.stdout.includes("hunter2"), cliRedact.stdout + cliRedact.stderr);
+
+    const ttlRoot = path.join(root, "ttl");
+    const ttlEnv = { ...env, FACTORY_CONTEXT_DIR: ttlRoot };
+    const ttlEntry = addContext("expires soon", { label: "ttl", ttlDays: 2, env: ttlEnv });
+    check("context add records a TTL expiry", Boolean(ttlEntry.expiresAt) && Date.parse(ttlEntry.expiresAt) > Date.now() + 86400000, JSON.stringify(ttlEntry));
+    const envTtl = addContext("env ttl", { label: "env-ttl", env: { ...ttlEnv, FACTORY_CONTEXT_TTL_DAYS: "3" } });
+    check("FACTORY_CONTEXT_TTL_DAYS sets the default TTL", Boolean(envTtl.expiresAt) && Date.parse(envTtl.expiresAt) > Date.now() + 2 * 86400000, JSON.stringify(envTtl));
+    const ttlFile = path.join(ttlRoot, ttlEntry.id + ".json");
+    const ttlRecord = JSON.parse(fs.readFileSync(ttlFile, "utf8"));
+    ttlRecord.expiresAt = new Date(Date.now() - 1000).toISOString();
+    fs.writeFileSync(ttlFile, JSON.stringify(ttlRecord));
+    check("expired context is hidden from list", !listContext({ env: ttlEnv }).entries.some((e) => e.id === ttlEntry.id));
+    let expiredShow = false;
+    try { getContext({ id: ttlEntry.id }, { env: ttlEnv }); } catch { expiredShow = true; }
+    check("expired context is not readable", expiredShow);
+    const prunedExpired = pruneContext({ expired: true }, { env: ttlEnv });
+    check("prune --expired removes expired context entries", prunedExpired.expiredRemoved === 1 && prunedExpired.removed === 1 && !fs.existsSync(ttlFile), JSON.stringify(prunedExpired));
+    const cliTtl = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "prune", "--expired", "--json"], { encoding: "utf8", env: { ...ttlEnv } });
+    check("CLI prune accepts --expired", cliTtl.status === 0 && JSON.parse(cliTtl.stdout).expiredRemoved === 0, cliTtl.stdout + cliTtl.stderr);
   } catch (error) {
     problems.push("exception: " + (error.stack || error));
     console.error("context --check: FAIL exception", error);

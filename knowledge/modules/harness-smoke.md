@@ -38,4 +38,4 @@ Gotchas:
   fields and look like duplicate fields. Copilot CLI runs with `--allow-all` so
   its noninteractive smoke can read the factory outside the temp project.
 
-Basis: scripts/harness-smoke.mjs@c5dcc1dbcde3, scripts/check-report.mjs@8e6866e89852, scripts/memory-prime.mjs@22e8c407def6, scripts/knowledge-mcp.mjs@b26861f4455b, scripts/status.mjs@42685a7d70df
+Basis: scripts/harness-smoke.mjs@c5dcc1dbcde3, scripts/check-report.mjs@8e6866e89852, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/knowledge-mcp.mjs@b26861f4455b, scripts/status.mjs@42685a7d70df

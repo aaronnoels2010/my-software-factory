@@ -2,20 +2,25 @@
 
 Purpose: keeps durable memory across sessions and agents, keeps long text
 outside the context window, tracks open work as project-scoped todos and keeps
-durable project goals, in local files under `~/.factory/`.
+durable project goals, in local files under `~/.factory/`. It also holds the
+secret scanning, redaction and store locking shared by the CLIs, MCP server,
+handoff and guard.
 
 Entry points:
 
 - `scripts/workspace-store.mjs:1` owns the stores: `remember`, `recall`,
   `forgetMemory`, `updateMemory`, `exportMemory`, `importMemory`,
-  `digestMemory`, `addContext`, `searchContext`, `getContext`, `listContext`,
-  `pruneContext`, `addTodo`, `listTodos`, `updateTodo`, `removeTodo`,
-  `clearTodos`, `addGoal`, `listGoals`, `updateGoal`, `removeGoal` and
-  `clearGoals`.
+  `digestMemory`, `pruneMemory`, `compactMemory`, `addContext`, `searchContext`,
+  `getContext`, `listContext`, `pruneContext`, `addTodo`, `listTodos`,
+  `updateTodo`, `removeTodo`, `clearTodos`, `addGoal`, `listGoals`,
+  `updateGoal`, `removeGoal`, `clearGoals`, plus `scanSecrets`,
+  `redactSecrets`, `assertNoSecret` and `withStoreLock`.
 - `scripts/memory.mjs:1` is the CLI for memory: `remember`, `recall`, `list`,
-  `update`, `forget`, `digest`, `export`, `import`, `--json`, `--check`.
+  `update`, `forget`, `digest`, `export`, `import`, `prune`, `compact`,
+  `--json`, `--check`.
 - `scripts/context.mjs:1` is the CLI for context: `add`, `search`, `show`,
-  `list`, `run`, `prune`, `--json`, `--check`.
+  `list`, `run`, `prune`, with `--ttl DAYS` on `add`/`run`, `--expired` on
+  `prune`, `--json`, `--check`.
 - `scripts/todo.mjs:1` is the CLI for todos: `add`, `list`, `update`, `start`,
   `done`, `block`, `remove`, `clear`, `--json`, `--check`.
 - `scripts/goal.mjs:1` is the CLI for goals: `add`, `list`, `update`, `block`,
@@ -25,9 +30,15 @@ Entry points:
   `todo_add`, `todo_list`, `todo_update`, `todo_remove`, `goal_add`,
   `goal_list`, `goal_update`, `goal_done` and `goal_remove`, plus the `status`
   dashboard; management commands are CLI-only.
-- `scripts/memory-prime.mjs:1` refreshes the digest and prints it with up to 20
-  open project goals and up to 20 open project todos as SessionStart
-  `additionalContext`.
+- `scripts/memory-prime.mjs:1` refreshes the digest and prints the latest
+  project handoff (`runs/*-handoff/HANDOFF.md`, clipped to 2400 characters),
+  the digest (clipped to 3000 characters), up to 20 open project goals and up to
+  20 open project todos as SessionStart `additionalContext` (total cap 9500
+  characters).
+- `scripts/handoff.mjs:1` composes a project handoff and redacts summary, next
+  steps and verification text through `redactSecrets`.
+- `scripts/guard.mjs:1` uses `scanSecrets` for command checks; its page is
+  `knowledge/modules/guard.md`.
 - `scripts/doctor.mjs:1` checks that the memory, context, todo and goal folders
   are writable.
 - `scripts/status.mjs:1` reads the four stores with the install check and
@@ -85,13 +96,31 @@ Invariants:
   at 5 MB. The whole context file is stored; output to the model is bounded.
 - `FACTORY_HOME`, `FACTORY_MEMORY_DIR`, `FACTORY_CONTEXT_DIR`,
   `FACTORY_TODO_DIR` and `FACTORY_GOAL_DIR` override the default paths.
+- Memory writes refuse secret-looking text through `assertNoSecret`; context
+  storage redacts matches through `redactSecrets` before saving, and handoff
+  redacts its summary, next steps and verification text. `scanSecrets` covers
+  credential assignments, private keys, AWS access keys, GitHub and Slack
+  tokens, API keys and bearer tokens.
+- `pruneMemory({ olderThanDays, maxEntries, scope })` removes old memories
+  and/or keeps the newest entries in scope; `compactMemory()` drops exact
+  duplicates (keeping the newest), then drops project copies that match a
+  global entry with the same normalized text, kind and tags. Both refresh the
+  digest.
+- `addContext` accepts `ttlDays` or `FACTORY_CONTEXT_TTL_DAYS` and records
+  `expiresAt`; expired entries are hidden from `listContext`, refused by
+  `getContext`, skipped by `searchContext`, and removed by
+  `pruneContext({ expired: true })` (which also reports `expiredRemoved`).
+- Read-modify-write updates lock `<store>.lock` with exclusive create, ignore
+  stale locks older than `FACTORY_LOCK_STALE_MS` (default 30000) and fail after
+  `FACTORY_LOCK_TIMEOUT_MS` (default 5000) instead of losing another writer's
+  update.
 - The store never writes into the repository. It writes only under the memory,
   context, todo and goal folders.
 
 Guard: `node scripts/memory.mjs --check && node scripts/context.mjs --check &&
 node scripts/todo.mjs --check && node scripts/goal.mjs --check &&
 node scripts/memory-prime.mjs --check && node scripts/status.mjs --check &&
-node scripts/knowledge-mcp.mjs --check`
+node scripts/guard.mjs --check && node scripts/knowledge-mcp.mjs --check`
 use temp folders for every fixture; `scripts/doctor.mjs` checks store
 writability.
 
@@ -99,7 +128,11 @@ Gotchas:
 
 - Reinstall keeps `memory/`, `context/`, `todo/` and `goal/`; it replaces only
   `scripts/`, `skills/` and `knowledge/`.
-- Never store secrets. Memory, context, todos and goals are plain local files.
+- Never store secrets. Memory, context, todos and goals are plain local files;
+  the store refuses or redacts matches, but the redaction is a heuristic, not a
+trust boundary.
+- Run `pruneMemory`/`compactMemory` (or the memory CLI) periodically; the JSONL
+  stores grow until pruned and old entries stay searchable.
 - Recall scores tokens in the query; a query with no matching term returns the
   recent entries.
 - The digest carries global-scope entries only; project-scope facts stay in
@@ -109,4 +142,4 @@ Gotchas:
 - Session priming shows at most 20 open goals and 20 open todos and hides
   completed ones; use `goal_list`/`todo_list` or the CLIs for the rest.
 
-Basis: scripts/workspace-store.mjs@07a9b26eb32c, scripts/memory.mjs@94b36e652403, scripts/context.mjs@3972d3119733, scripts/todo.mjs@b90ed3953035, scripts/goal.mjs@11ee62875dfb, scripts/memory-prime.mjs@22e8c407def6, scripts/doctor.mjs@da8b708c3379, scripts/status.mjs@42685a7d70df
+Basis: scripts/workspace-store.mjs@f4190209520c, scripts/memory.mjs@19a1c3132146, scripts/context.mjs@0b4a33460c3d, scripts/todo.mjs@b90ed3953035, scripts/goal.mjs@11ee62875dfb, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/handoff.mjs@534a2099905f, scripts/guard.mjs@55a801ec675f, scripts/doctor.mjs@8f1f14354a2f, scripts/status.mjs@42685a7d70df

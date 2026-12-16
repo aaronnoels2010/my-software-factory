@@ -16,7 +16,8 @@ What this repo is: a portable work environment and harness-neutral skill library
 | status | the compact dashboard of goals, todos, stores, knowledge and install health | `scripts/status.mjs:1` | modules/status.md |
 | harness-smoke | the live harness conformance smoke and its report | `scripts/harness-smoke.mjs:1` | modules/harness-smoke.md |
 | handoff | session handoff composed from stores, git and adoption | `scripts/handoff.mjs:1` | modules/handoff.md |
-| adopt-repo | one-command repository adoption and knowledge scaffold | `scripts/adopt-repo.mjs:1` | modules/adopt-repo.md |
+| adopt-repo | one-command repository adoption, knowledge scaffold and git guard hooks | `scripts/adopt-repo.mjs:1` | modules/adopt-repo.md |
+| guard | level, protected-path and secret enforcement for commands, writes, harness hooks and git hooks | `scripts/guard.mjs:1` | modules/guard.md |
 | run-record | unattended run record created, updated and checked | `scripts/run-record.mjs:1` | modules/run-record.md |
 
 ## Flows

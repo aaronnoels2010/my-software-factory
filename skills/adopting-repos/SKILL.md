@@ -12,7 +12,7 @@ Track this checklist:
 ```text
 - [ ] 1. Stack and build tool known
 - [ ] 2. One verify command, run once for a baseline
-- [ ] 3. Protected files listed
+- [ ] 3. Protected files listed and session Level recorded
 - [ ] 4. Existing runner found, or its absence recorded
 - [ ] 5. Knowledge source found, and whether it is generated
 - [ ] 6. Ticket format found
@@ -20,14 +20,14 @@ Track this checklist:
 - [ ] 8. `runs/` kept out of commits
 ```
 
-0. Optional shortcut: run `node <factory>/scripts/adopt-repo.mjs [project]` from the factory. It detects the stack and verify command, adds the managed block to `AGENTS.md`, writes `knowledge/adoption.md`, `knowledge/MAP.md`, `knowledge/journal.md`, a starter `.repo-map.jsonc` and adds `runs/` to `.git/info/exclude`. Then review and correct every file it wrote against the repo. Pass `--verify CMD` to set the command and `--run-verify` to record the baseline.
+0. Optional shortcut: run `node <factory>/scripts/adopt-repo.mjs [project]` from the factory. It detects the stack and verify command, adds the managed block to `AGENTS.md`, writes `knowledge/adoption.md` (with `Level:` and `Protected:`), `knowledge/MAP.md`, `knowledge/journal.md`, a starter `.repo-map.jsonc`, adds `runs/` to `.git/info/exclude`, and installs `.git/hooks/pre-commit` and `.git/hooks/pre-push` guards (existing user hooks are left untouched). Then review and correct every file it wrote against the repo. Pass `--verify CMD` to set the command and `--run-verify` to record the baseline.
 1. Find the build tool: `justfile`, `Makefile`, `package.json` scripts, a solution or `pyproject.toml`. Record the exact command, not a description.
 2. Find the one command that runs the whole gate. Run it once. Record which checks are red at the baseline; a red check that was already there is not a regression.
 3. Find what must not be edited: a human-owned list, `CODEOWNERS`, architecture or ADR folders, generated files. Copy the list verbatim.
 4. Look for a runner: `factory/factory.conf`, `adws/`, `.claude/`, a CI workflow. If the repo plans and gates its own work, the factory calls that runner and does not plan the same work again.
 5. Look for a knowledge base. Note whether agents write the pages or a generator builds them from data files. A generated tree is read-only; write its input and rebuild.
 6. Find how work is queued: `.scratch/<feature>/issues/`, GitHub issues, or a request brief. Use the repo's format.
-7. Write `knowledge/adoption.md` with one labeled line per field: stack, verify command, baseline red checks, protected set, runner, knowledge source, ticket format, VCS. Add one pointer line to the repo's agent file when it exists. If the repo has a config file for its own factory, fill that instead and keep the pointer.
+7. Write `knowledge/adoption.md` with one labeled line per field: stack, verify command, baseline red checks, Level, protected set, runner, knowledge source, ticket format, VCS. Add one pointer line to the repo's agent file when it exists. If the repo has a config file for its own factory, fill that instead and keep the pointer.
 8. Keep the run folder out of history. In a git repo, add `runs/` to `.git/info/exclude`, never to a tracked `.gitignore`. Record `Exclude: .git/info/exclude`, or `Exclude: none`.
 
 Then start the first slice. Adoption is done when a later session reads `knowledge/adoption.md` and skips all eight steps.
@@ -38,7 +38,7 @@ Then start the first slice. Adoption is done when a later session reads `knowled
 - Never edit a protected file to make adoption easier. Ask instead.
 - Record commands and paths verbatim. A paraphrased command is a bug.
 - A repo with no agent file gets one pointer line. Without it, a harness that reads only `AGENTS.md` never learns that the file exists.
-- The adoption file is the loop's only source for these commands. Keep the labels stable: the orchestrator reads `Protected:` and `Verify:`.
+- The adoption file is the loop's only source for these commands. Keep the labels stable: the orchestrator reads `Level:`, `Protected:` and `Verify:`. `node <factory>/scripts/guard.mjs -- <command>` and `--path FILE` enforce the Level, protected paths and secret-looking arguments; adopted repositories call it from git pre-commit and pre-push hooks, and installed harnesses call `--hook` before shell and file-write tools.
 - If the verify command cannot run here, say why and name what a person must install.
 
 ## Output
@@ -48,6 +48,7 @@ Repo:        <path, branch, HEAD>
 Stack:       <language, build tool, version>
 Verify:      <exact command> -> <pass | red checks>
 Baseline:    <known red checks>
+Level:       <L0 | L1 | L2>
 Protected:   <paths>
 Runner:      <none | name and entry command>
 Tiers:       <T1, T2, T3 mapped to a model, or unset>

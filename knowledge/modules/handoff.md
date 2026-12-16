@@ -21,15 +21,21 @@ Invariants:
   section prints `(not a git repository)`.
 - The verification command is `Verify:` from `knowledge/adoption.md` unless
   `--verify` overrides it.
+- Summary, next steps and verification text pass through `redactSecrets`;
+  `--json` reports the redaction count.
+- `scripts/memory-prime.mjs` injects the latest project handoff from
+  `runs/*-handoff/HANDOFF.md` at session start, clipped to 2400 characters.
 - Output is deterministic Markdown plus a JSON object for `--json`.
 
 Guard: `node scripts/handoff.mjs --check` runs fixtures for empty stores, seeded
-stores, git/adoption sections, default and custom writes, and CLI text/JSON.
+stores, secret redaction, git/adoption sections, default and custom writes, and
+CLI text/JSON.
 
 Gotchas:
 
 - The handoff is a snapshot; do not copy it into `knowledge/` unless a fact is
   durable and belongs in a page.
-- Secrets never belong in the handoff; reference their location instead.
+- Secrets never belong in the handoff; the CLI redacts known patterns, but
+  reference the secret location instead of relying on redaction.
 
-Basis: scripts/handoff.mjs@610aae7395de, skills/handing-off-work/SKILL.md@7cd761fc1c1b
+Basis: scripts/handoff.mjs@534a2099905f, scripts/memory-prime.mjs@8c5e54c10bcb, skills/handing-off-work/SKILL.md@f4fec47e61d1

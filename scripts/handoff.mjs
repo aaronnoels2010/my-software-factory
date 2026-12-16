@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { memoryDir, listGoals, listTodos, listContext, remember, addContext, addTodo, addGoal } from "./workspace-store.mjs";
+import { memoryDir, listGoals, listTodos, listContext, remember, addContext, addTodo, addGoal, redactSecrets } from "./workspace-store.mjs";
 
 function flag(argv, name) {
   const i = argv.indexOf(name);
@@ -56,9 +56,15 @@ export function buildHandoff(opts = {}) {
   const context = listContext({ env, limit: 8 }).entries;
   const digestPath = path.join(memoryDir(env), "digest.md");
   const digest = fs.existsSync(digestPath) ? fs.readFileSync(digestPath, "utf8").trim() : "";
-  const summary = String(opts.summary || "").trim();
-  const next = String(opts.next || "").trim();
-  const verify = String(opts.verify !== undefined ? opts.verify : verifyLine(project)).trim();
+  let redacted = 0;
+  const clean = (text) => {
+    const result = redactSecrets(String(text ?? "").trim());
+    redacted += result.redacted;
+    return result.text;
+  };
+  const summary = clean(opts.summary || "");
+  const next = clean(opts.next || "");
+  const verify = clean(opts.verify !== undefined ? opts.verify : verifyLine(project));
   const status = gitStatus(project);
 
   const lines = [
@@ -105,7 +111,7 @@ export function buildHandoff(opts = {}) {
   lines.push("", "## Memory digest", "", digest || "No global memory digest yet.", "");
   lines.push("## Changed files", "", "```text", status === null ? "(not a git repository)" : status || "(working tree clean)", "```", "");
   lines.push("## Verification", "", verify || "(no Verify line in knowledge/adoption.md)", "");
-  return { path: null, markdown: lines.join("\n"), project, generatedAt, goals, todos, context, verify };
+  return { path: null, markdown: lines.join("\n"), project, generatedAt, goals, todos, context, verify, redacted };
 }
 
 export function writeHandoff(opts = {}) {
@@ -152,6 +158,9 @@ function runCheck() {
     must(built.markdown.includes("(not a git repository)") || built.markdown.includes("working tree clean"), "changed files section missing");
     must(built.markdown.includes("node scripts/check-skills.mjs"), "verification command missing from adoption.md");
 
+    const clean = buildHandoff({ project, env, summary: "api_key=sk-abcdefghijklmnopqrstuvwxyz123456 password=hunter2", next: "Use Bearer abcdefghijklmnopqrstuvwxyz123456" });
+    must(clean.redacted === 3 && !clean.markdown.includes("sk-abcdefghijklmnopqrstuvwxyz") && !clean.markdown.includes("hunter2") && !clean.markdown.includes("abcdefghijklmnopqrstuvwxyz123456") && clean.markdown.includes("[REDACTED:"), `handoff did not redact secrets: ${clean.markdown}`);
+
     const empty = buildHandoff({ project: temp, env: { ...env, FACTORY_MEMORY_DIR: path.join(temp, "empty-memory"), FACTORY_GOAL_DIR: path.join(temp, "empty-goal"), FACTORY_TODO_DIR: path.join(temp, "empty-todo"), FACTORY_CONTEXT_DIR: path.join(temp, "empty-context") }, summary: "", next: "" });
     must(empty.markdown.includes("None open.") && empty.markdown.includes("No summary supplied.") && empty.markdown.includes("(no Verify line in knowledge/adoption.md)"), "empty handoff fallbacks missing");
 
@@ -174,7 +183,7 @@ function runCheck() {
     for (const problem of problems) console.error("handoff --check: FAIL " + problem);
     return 1;
   }
-  console.log("handoff --check: ok - build, empty fallbacks, git/adoption sections, default/custom write, CLI text and JSON fixtures pass");
+  console.log("handoff --check: ok - build, empty fallbacks, secret redaction, git/adoption sections, default/custom write, CLI text and JSON fixtures pass");
   return 0;
 }
 

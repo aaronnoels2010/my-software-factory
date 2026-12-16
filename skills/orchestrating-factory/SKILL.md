@@ -133,7 +133,10 @@ test yourself and read its exit code.
 The default is L1. Proceed on a recorded assumption for naming, file placement,
 format inside a named standard, and approach inside the plan. Stop and report
 `blocked` on scope growth, a protected path, a secret, money, an act above the
-level, or a third failed check.
+level, or a third failed check. Check a command or file write before running it
+with `node <factory>/scripts/guard.mjs [--project DIR] [--level L0|L1|L2] -- <command>`
+or `--path FILE`; exit 2 means blocked. It enforces the level, `Protected:` paths
+from `knowledge/adoption.md` and secret-looking arguments.
 
 ## Done means
 

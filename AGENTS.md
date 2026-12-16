@@ -51,6 +51,10 @@ The model of each subagent is the main control on cost and quality.
   publish unless the request names that act.
 - Stop and report `blocked` on scope growth, a protected path, a secret, money,
   an act above the level, or a third failed check.
+- Check a command or file write before running it with
+  `node scripts/guard.mjs [--project DIR] [--level L0|L1|L2] -- <command>` or
+  `--path FILE`. It blocks acts above the level, protected paths from
+  `knowledge/adoption.md` and secret-looking arguments; exit 2 means blocked.
 - Never claim done without a check you ran. List what you did not run.
 
 ## Learn once
@@ -68,13 +72,19 @@ re-derive anything about this repo.
   `update`, remove one with `forget`, and read the short global digest at
   `~/.factory/memory/digest.md`; it refreshes on every memory change. Sync a
   machine with `memory.mjs export` and `memory.mjs import` (merge by id,
-  duplicates skipped).
+  duplicates skipped). Clean up with `memory.mjs prune --older-than 30d` or
+  `--max-entries N`, and `memory.mjs compact` to drop redundant project copies
+  of global memory. A project entry that repeats global text is flagged with
+  `conflictWith` and overrides the global one in recall. Writes refuse
+  secret-looking text and wait on a per-store lock before updating.
 - Long output stays out of the context window: store it with `context_add`,
   then read a bounded range with `context_search` and `context_get`, or
   `node scripts/context.mjs`. For command output use
   `context.mjs run -- <command>`: it stores the full output, prints a bounded
-  summary and keeps the command's exit code. Clean up old entries with
-  `context.mjs prune --older-than 30d` or `--max-bytes 10mb`.
+  summary and keeps the command's exit code. Secrets are redacted before
+  storage. Set `--ttl DAYS` (or `FACTORY_CONTEXT_TTL_DAYS`) to expire an entry;
+  clean up with `context.mjs prune --expired`, `--older-than 30d` or
+  `--max-bytes 10mb`.
 - Open objectives live in the goal store, scoped to the project folder:
   `goal_add`, `goal_list`, `goal_update`, `goal_done` and `goal_remove`, or
   `node scripts/goal.mjs` (`add`, `list`, `update`, `block`, `reopen`, `done`,
@@ -108,12 +118,16 @@ re-derive anything about this repo.
   `--check` cover planning and self-test.
 - End or pause a session with `node scripts/handoff.mjs --summary ... --next ...`:
   it writes `runs/<date>-handoff/HANDOFF.md` with open goals and todos, recent
-  context, memory digest, changed files and the verification command.
+  context, memory digest, changed files and the verification command. Secret
+  values in the summary, next step or verification command are redacted. The
+  latest project handoff is injected by session priming where hooks are
+  supported.
 - Adopt a repository in one command with
   `node scripts/adopt-repo.mjs [project]` (or read
   [adopting-repos](skills/adopting-repos/SKILL.md)): it detects stack and verify
-  command, adds the managed block to `AGENTS.md`, writes `knowledge/adoption.md`,
-  `MAP.md`, `journal.md` and a starter `.repo-map.jsonc`.
+  command, adds the managed block to `AGENTS.md`, writes `knowledge/adoption.md`
+  (including `Level:` and `Protected:`), `MAP.md`, `journal.md` and a starter
+  `.repo-map.jsonc`.
 - Unattended work writes `runs/<id>/RUN.md` from
   [the run record](skills/orchestrating-factory/references/run-record.md). Keep
   it with `node scripts/run-record.mjs new|slice|status|log|report|check`
@@ -123,13 +137,18 @@ re-derive anything about this repo.
   `node ~/.factory/scripts/doctor.mjs` (or `node scripts/doctor.mjs` in a
   clone). `--fix` re-applies the install when config drift is found.
 - The installer adds a SessionStart priming hook (`memory-prime.mjs`) for
-  Claude Code, Codex and Gemini that prints the digest, open project goals and
-  open project todos, and registers the digest in OpenCode's `instructions`;
-  trust the Codex hook once with `/hooks`.
+  Claude Code, Codex and Gemini that prints the latest project handoff, digest,
+  open project goals and open project todos, and registers the digest in
+  OpenCode's `instructions`; trust the Codex hook once with `/hooks`. It also
+  registers `guard.mjs --hook` as a pre-tool hook in Claude Code, Codex and
+  Gemini; `adopt-repo.mjs` installs `guard.mjs --staged` and `--pre-push` as
+  git hooks in an adopted repo.
 - Update an installed copy with `node ~/.factory/scripts/install.mjs --update`:
   it snapshots `memory/`, `context/`, `todo/` and `goal/`, runs
   `git pull --ff-only` in the source checkout, reinstalls and runs the doctor.
-- Never store secrets in memory, context, todo, goal or knowledge files.
+- Never store secrets in memory, context, todo, goal or knowledge files. The
+  stores refuse or redact secret-looking text, handoff redacts it, and
+  `guard.mjs` blocks it in commands.
 
 ## Evals
 

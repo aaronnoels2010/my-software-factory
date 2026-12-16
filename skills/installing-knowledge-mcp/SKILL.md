@@ -135,19 +135,26 @@ this entry directly. For another client, use its own add command or config file 
   `node <factory>/scripts/todo.mjs`, `node <factory>/scripts/goal.mjs` and
   `node <factory>/scripts/status.mjs`.
 - The CLI also manages the stores: `memory.mjs update <id>`, `forget <id>`,
-  `digest`, `export` and `import --file`; `context.mjs run -- <command>` stores
-  full command output and `context.mjs prune --older-than 30d` or
-  `--max-bytes 10mb` trims it; `todo.mjs start`, `done`, `block`, `remove` and
-  `clear` move or delete todos; `goal.mjs update`, `block`, `reopen`, `done`,
-  `remove` and `clear` move or delete goals. The global memory digest lives at
-  `<factory>/memory/digest.md` and refreshes on every memory change. The
-  installer primes sessions with the digest plus open project goals and todos:
-  SessionStart hooks for Claude Code, Codex and Gemini call
-  `scripts/memory-prime.mjs`, and OpenCode loads the digest through its
-  `instructions` (its MCP tools cover goals and todos). If the digest, goals or
-  todos are not in context, run
-  `node <factory>/scripts/doctor.mjs --fix` or read the digest file directly.
+  `digest`, `export`, `import --file`, `prune --older-than 30d`, `prune
+  --max-entries 500` and `compact` (drops project copies of global text);
+  `context.mjs run -- <command>` stores full command output, `--ttl DAYS`
+  expires an entry and `prune --expired`, `--older-than 30d` or `--max-bytes
+  10mb` trims it; `todo.mjs start`, `done`, `block`, `remove` and `clear` move
+  or delete todos; `goal.mjs update`, `block`, `reopen`, `done`, `remove` and
+  `clear` move or delete goals. Secrets are redacted from context and handoff
+  text, memory writes refuse secret-looking values, and store writes wait on a
+  lock file. The global memory digest lives at `<factory>/memory/digest.md` and
+  refreshes on every memory change. The installer primes sessions with the
+  latest handoff, digest plus open project goals and todos: SessionStart hooks
+  for Claude Code, Codex and Gemini call `scripts/memory-prime.mjs`, and
+  OpenCode loads the digest through its `instructions` (its MCP tools cover
+  goals and todos). If the handoff, digest, goals or todos are not in context,
+  run `node <factory>/scripts/doctor.mjs --fix` or read the files directly.
 - Never store secrets in memory, context, todo, goal or knowledge files.
+  `guard.mjs` checks a command or file path against the session level,
+  protected paths and secret-looking arguments before the act; exit 2 means
+  blocked. The installer registers it as a Claude Code/Codex/Gemini pre-tool
+  hook, and `adopt-repo.mjs` installs it as git pre-commit and pre-push hooks.
 
 ## 5. Failures
 
@@ -160,7 +167,7 @@ this entry directly. For another client, use its own add command or config file 
 | `--check` fails on Node | Node is older than 24 | Install Node 24 |
 | OpenCode list shows nothing | No session in this folder has used the server yet | Start a session and call `map` |
 | Tools appear, then stop | The script path moved | Update the absolute path |
-| Digest, goals or open todos not injected at session start | Priming hook missing or untrusted, or the harness does not support hooks | Run `doctor.mjs --fix`; on Codex trust the hook with `/hooks`; otherwise read `<factory>/memory/digest.md`, `goal.mjs list` and `todo.mjs list` |
+| Handoff, digest, goals or open todos not injected at session start | Priming hook missing or untrusted, or the harness does not support hooks | Run `doctor.mjs --fix`; on Codex trust the hook with `/hooks`; otherwise read `runs/*-handoff/HANDOFF.md`, `<factory>/memory/digest.md`, `goal.mjs list` and `todo.mjs list` |
 | Harness smoke fails | Prompt, envelope, route, MCP or priming probe broke | Read `runs/<date>-harness-smoke/REPORT.md` and fix the failing harness section |
 
 A valid project can have zero skills, zero runs, or no search hits. Empty

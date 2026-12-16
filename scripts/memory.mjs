@@ -10,13 +10,15 @@
 //   node scripts/memory.mjs digest [--json]
 //   node scripts/memory.mjs export [--file path]
 //   node scripts/memory.mjs import [--file path]
+//   node scripts/memory.mjs prune [--older-than DAYS] [--max-entries N] [--scope all|global|project]
+//   node scripts/memory.mjs compact
 //   node scripts/memory.mjs --check
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { remember, recall, forgetMemory, updateMemory, digestMemory, exportMemory, importMemory } from "./workspace-store.mjs";
+import { remember, recall, forgetMemory, updateMemory, digestMemory, exportMemory, importMemory, pruneMemory, compactMemory } from "./workspace-store.mjs";
 
 function flag(argv, name) {
   const i = argv.indexOf(name);
@@ -146,7 +148,28 @@ function main(argv) {
     else console.log(`Imported ${reply.added} memories (${reply.skipped} already present, ${reply.total} lines)`);
     return 0;
   }
-  throw new Error('usage: memory.mjs <remember|recall|list|update|forget|digest|export|import> ... (or --check)');
+  if (cmd === "prune") {
+    const rest = argv.slice(1);
+    const reply = pruneMemory(
+      {
+        olderThanDays: num(flag(rest, "--older-than"), "--older-than"),
+        maxEntries: num(flag(rest, "--max-entries"), "--max-entries"),
+        scope: flag(rest, "--scope") || "all",
+      },
+      { env: process.env }
+    );
+    if (has(rest, "--json")) console.log(JSON.stringify(reply, null, 2));
+    else console.log(`Pruned ${reply.removed} memories (${reply.remaining} remaining)`);
+    return 0;
+  }
+  if (cmd === "compact") {
+    const rest = argv.slice(1);
+    const reply = compactMemory({ env: process.env });
+    if (has(rest, "--json")) console.log(JSON.stringify(reply, null, 2));
+    else console.log(`Compacted memory: removed ${reply.removed} of ${reply.before} (${reply.remaining} remaining)`);
+    return 0;
+  }
+  throw new Error('usage: memory.mjs <remember|recall|list|update|forget|digest|export|import|prune|compact> ... (or --check)');
 }
 
 function runCheck() {
@@ -190,6 +213,26 @@ function runCheck() {
       refused = true;
     }
     check("empty memory text is refused", refused);
+    let secretRefused = false;
+    try {
+      remember({ text: "api_key = sk-abcdefghijklmnopqrstuvwxyz123456" }, { env });
+    } catch (error) {
+      secretRefused = /secret|credential|API key/i.test(error.message);
+    }
+    check("secret-looking memory text is refused", secretRefused);
+
+    const lockFile = path.join(root, "memory.jsonl.lock");
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: 999999, at: new Date().toISOString() }));
+    let locked = false;
+    try {
+      remember({ text: "Locked write", kind: "note" }, { env: { ...env, FACTORY_LOCK_TIMEOUT_MS: "50" } });
+    } catch (error) {
+      locked = /busy|lock/i.test(error.message);
+    }
+    check("a held store lock makes writes wait and fail cleanly", locked);
+    fs.unlinkSync(lockFile);
+    remember({ text: "After unlock", kind: "note" }, { env });
+    check("writes resume after the lock is released", recall({ query: "After unlock" }, { env, project: projectA }).results.some((r) => r.text === "After unlock"));
 
     const cli = (args, input) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...args], { encoding: "utf8", input, env: { ...env, FACTORY_MEMORY_DIR: root } });
     const cliAdd = cli(["remember", "Always run checks before reporting done", "--kind", "learning", "--scope", "global"]);
@@ -233,6 +276,42 @@ function runCheck() {
     check("CLI import reads JSONL from stdin", cliImport.status === 0 && /Imported \d+ memories/.test(cliImport.stdout), cliImport.stderr);
     const cliForget = cli(["forget", cliId]);
     check("CLI forget removes an entry", cliForget.status === 0 && /Forgot/.test(cliForget.stdout) && /No memory matched/.test(cli(["recall", "checks", "--scope", "global"]).stdout), cliForget.stderr);
+
+    const pruneEnv = { ...env, FACTORY_MEMORY_DIR: path.join(root, "prune") };
+    const oldA = remember({ text: "Old global note", kind: "note" }, { env: pruneEnv });
+    const oldB = remember({ text: "Another old note", kind: "note" }, { env: pruneEnv });
+    const fresh = remember({ text: "Fresh note", kind: "note" }, { env: pruneEnv });
+    const pruneFile = path.join(root, "prune", "memory.jsonl");
+    const pruneEntries = fs.readFileSync(pruneFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    for (const entry of pruneEntries) {
+      if (entry.id === oldA.id || entry.id === oldB.id) {
+        const old = new Date(Date.now() - 40 * 86400000).toISOString();
+        entry.createdAt = old;
+        entry.updatedAt = old;
+      }
+    }
+    fs.writeFileSync(pruneFile, pruneEntries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+    const pruned = pruneMemory({ olderThanDays: 30 }, { env: pruneEnv });
+    check("prune removes memories older than the cutoff", pruned.removed === 2 && pruned.remaining === 1 && recall({ query: "Fresh note" }, { env: pruneEnv }).results[0]?.id === fresh.id, JSON.stringify(pruned));
+
+    const capEnv = { ...env, FACTORY_MEMORY_DIR: path.join(root, "cap") };
+    remember({ text: "One", kind: "note" }, { env: capEnv });
+    remember({ text: "Two", kind: "note" }, { env: capEnv });
+    remember({ text: "Three", kind: "note" }, { env: capEnv });
+    const capped = pruneMemory({ maxEntries: 2 }, { env: capEnv });
+    check("prune caps the number of entries", capped.removed === 1 && capped.remaining === 2, JSON.stringify(capped));
+
+    const conflictEnv = { ...env, FACTORY_MEMORY_DIR: path.join(root, "conflict") };
+    const sharedGlobal = remember({ text: "Shared rule", kind: "note" }, { env: conflictEnv });
+    const sharedProject = remember({ text: "  shared rule ", kind: "note", scope: "project" }, { env: conflictEnv, project: projectA });
+    const dedupedRecall = recall({ scope: "all" }, { env: conflictEnv, project: projectA });
+    check("project memory overrides an identical global entry in recall", sharedProject.conflictWith === sharedGlobal.id && dedupedRecall.results.filter((r) => r.text.trim().toLowerCase() === "shared rule").length === 1 && dedupedRecall.results.find((r) => r.text.trim().toLowerCase() === "shared rule").scope === "project", JSON.stringify(dedupedRecall));
+    const compacted = compactMemory({ env: conflictEnv });
+    check("compact removes redundant project duplicates of global memory", compacted.removed === 1 && compacted.remaining === 1 && recall({ scope: "all" }, { env: conflictEnv, project: projectA }).results.some((r) => r.scope === "global"), JSON.stringify(compacted));
+    const cliCompact = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "compact", "--json"], { encoding: "utf8", env: { ...env, FACTORY_MEMORY_DIR: path.join(root, "conflict") } });
+    check("CLI compact reports counts", cliCompact.status === 0 && JSON.parse(cliCompact.stdout).remaining === 1, cliCompact.stderr);
+    const cliPrune = cli(["prune", "--max-entries", "0", "--json"]);
+    check("CLI prune accepts --max-entries", cliPrune.status === 0 && JSON.parse(cliPrune.stdout).removed >= 0, cliPrune.stderr);
   } catch (error) {
     problems.push("exception: " + (error.stack || error));
     console.error("memory --check: FAIL exception", error);

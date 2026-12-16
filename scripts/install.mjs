@@ -54,20 +54,21 @@ function bootstrapText(canonical) {
     "Use the `factory-knowledge` MCP server when it is available: `map`, `search`, `status`, `recall`, `remember`, `context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`, `todo_update`, `todo_remove`, `goal_add`, `goal_list`, `goal_update`, `goal_done`, `goal_remove`.",
     "If the MCP tools are missing, use the shell fallbacks:",
     `- \`node ${root}/scripts/agents.mjs resolve\` routes a request to skills`,
-    `- \`node ${root}/scripts/memory.mjs recall\`, \`remember\`, \`update\`, \`forget\`, \`digest\` keep durable memory; the global digest at \`${root}/memory/digest.md\` is injected at session start where supported, otherwise read it at session start`,
-    `- \`node ${root}/scripts/context.mjs add\`, \`search\`, \`run\`, \`prune\` keep long output out of context`,
+    `- \`node ${root}/scripts/memory.mjs recall\`, \`remember\`, \`update\`, \`forget\`, \`digest\`, \`prune\`, \`compact\` keep durable memory; the global digest at \`${root}/memory/digest.md\` is injected at session start where supported, otherwise read it at session start`,
+    `- \`node ${root}/scripts/context.mjs add\`, \`search\`, \`run\`, \`prune\` keep long output out of context; \`--ttl DAYS\` expires entries and secrets are redacted`,
     `- \`node ${root}/scripts/todo.mjs list\`, \`add\`, \`update\`, \`start\`, \`done\`, \`block\`, \`remove\`, \`clear\` track work across sessions; open todos for the current folder are injected at session start where supported`,
     `- \`node ${root}/scripts/goal.mjs list\`, \`add\`, \`update\`, \`block\`, \`reopen\`, \`done\`, \`remove\`, \`clear\` keep durable project goals across sessions; open goals for the current folder are injected at session start where supported`,
     `- \`node ${root}/scripts/status.mjs\` shows open goals and todos, memory, context, knowledge staleness and install health; the same data is the \`status\` MCP tool`,
     `- \`node ${root}/scripts/harness-smoke.mjs\` runs a noninteractive conformance smoke through installed harnesses and writes a report`,
     `- \`node ${root}/scripts/skill-eval.mjs --live\` runs the routing golden prompts through installed harness CLIs and writes a report`,
-    `- \`node ${root}/scripts/handoff.mjs --summary ... --next ...\` writes a session handoff with goals, todos, context, digest, changed files and verification command`,
-    `- \`node ${root}/scripts/adopt-repo.mjs [project]\` adopts a repository: detect stack and verify command, write knowledge/adoption.md, MAP.md, journal.md and starter .repo-map.jsonc`,
+    `- \`node ${root}/scripts/handoff.mjs --summary ... --next ...\` writes a session handoff with goals, todos, context, digest, changed files and verification command; secrets are redacted and the latest handoff is injected at session start where supported`,
+    `- \`node ${root}/scripts/adopt-repo.mjs [project]\` adopts a repository: detect stack and verify command, a Level and Protected paths, write knowledge/adoption.md, MAP.md, journal.md and starter .repo-map.jsonc`,
+    `- \`node ${root}/scripts/guard.mjs [--level L0|L1|L2] -- <command>\` or \`--path FILE\` blocks acts above the level, protected paths and secret-looking arguments (exit 2); Claude Code, Codex and Gemini receive PreToolUse/BeforeTool hook entries, and \`adopt-repo.mjs\` installs git pre-commit and pre-push guards`,
     `- \`node ${root}/scripts/run-record.mjs new|slice|status|log|report|check\` creates and checks runs/<id>/RUN.md for unattended work`,
     `- \`node ${root}/scripts/doctor.mjs\` checks the installed copy, harnesses, MCP configs and stores`,
     `- Every reply ends with the result envelope in \`scripts/report-schema.json\`; validate it with \`node ${root}/scripts/check-report.mjs\`.`,
     `- \`${root}/knowledge/MAP.md\` is the repo map fallback`,
-    "Never store secrets in memory, context, todos, goals or knowledge files.",
+    "Never store secrets in memory, context, todos, goals or knowledge files; stores refuse or redact them and guard.mjs blocks them in commands.",
     BOOTSTRAP_END,
   ].join("\n");
 }
@@ -155,25 +156,25 @@ function removeMcp(file) {
     if (hadFlat || hadOpencode) writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
   } catch { /* unreadable config: remove by hand */ }
 }
-function mergeHookJson(file, group, marker) {
+function mergeHookJson(file, event, group, marker) {
   const data = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   data.hooks = data.hooks && typeof data.hooks === "object" ? data.hooks : {};
-  data.hooks.SessionStart = Array.isArray(data.hooks.SessionStart) ? data.hooks.SessionStart : [];
-  const has = data.hooks.SessionStart.some((g) => Array.isArray(g.hooks) && g.hooks.some((h) => typeof h.command === "string" && h.command.includes(marker)));
-  if (!has) data.hooks.SessionStart.push(group);
+  data.hooks[event] = Array.isArray(data.hooks[event]) ? data.hooks[event] : [];
+  const has = data.hooks[event].some((g) => Array.isArray(g.hooks) && g.hooks.some((h) => typeof h.command === "string" && h.command.includes(marker)));
+  if (!has) data.hooks[event].push(group);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
 }
-function removeHookJson(file, marker) {
+function removeHookJson(file, event, marker) {
   if (!existsSync(file)) return;
   try {
     const data = JSON.parse(readFileSync(file, "utf8"));
-    if (!data.hooks || !Array.isArray(data.hooks.SessionStart)) return;
-    data.hooks.SessionStart = data.hooks.SessionStart.map((g) => {
+    if (!data.hooks || !Array.isArray(data.hooks[event])) return;
+    data.hooks[event] = data.hooks[event].map((g) => {
       if (!Array.isArray(g.hooks)) return g;
       return { ...g, hooks: g.hooks.filter((h) => !(typeof h.command === "string" && h.command.includes(marker))) };
     }).filter((g) => !Array.isArray(g.hooks) || g.hooks.length > 0);
-    if (data.hooks.SessionStart.length === 0) delete data.hooks.SessionStart;
+    if (data.hooks[event].length === 0) delete data.hooks[event];
     if (Object.keys(data.hooks).length === 0) delete data.hooks;
     writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
   } catch { /* unreadable config: remove by hand */ }
@@ -201,21 +202,21 @@ function registerPriming(canonical, home, targets) {
   const lines = [];
   const entries = [];
   try { digestMemory({ env: { FACTORY_HOME: canonical } }); } catch { /* digest refreshes on next write */ }
-  const addHook = (harness, file, group, note = "") => {
+  const addHook = (harness, file, event, group, note = "") => {
     try {
-      mergeHookJson(file, group, script);
+      mergeHookJson(file, event, group, script);
       lines.push(`${harness}: digest hook in ${file}${note}`);
-      entries.push({ harness, file, kind: "hook", hook: "SessionStart", value: script });
+      entries.push({ harness, file, kind: "hook", hook: event, value: script });
     } catch (e) { lines.push(`${harness}: priming FAILED (${e.message})`); }
   };
   if (configured.has("claude")) {
-    addHook("claude", join(home, ".claude", "settings.json"), { hooks: [{ type: "command", command: `node "${script}" claude`, timeout: 10 }] });
+    addHook("claude", join(home, ".claude", "settings.json"), "SessionStart", { hooks: [{ type: "command", command: `node "${script}" claude`, timeout: 10 }] });
   }
   if (configured.has("codex")) {
-    addHook("codex", join(home, ".codex", "hooks.json"), { matcher: "startup|resume|clear|compact|fork", hooks: [{ type: "command", command: `node "${script}" codex`, timeout: 10 }] }, " (trust it once with /hooks)");
+    addHook("codex", join(home, ".codex", "hooks.json"), "SessionStart", { matcher: "startup|resume|clear|compact|fork", hooks: [{ type: "command", command: `node "${script}" codex`, timeout: 10 }] }, " (trust it once with /hooks)");
   }
   if (configured.has("gemini")) {
-    addHook("gemini", join(home, ".gemini", "settings.json"), { hooks: [{ type: "command", command: `node "${script}" gemini`, timeout: 10000 }] });
+    addHook("gemini", join(home, ".gemini", "settings.json"), "SessionStart", { hooks: [{ type: "command", command: `node "${script}" gemini`, timeout: 10000 }] });
   }
   if (configured.has("opencode")) {
     try {
@@ -225,6 +226,29 @@ function registerPriming(canonical, home, targets) {
       lines.push(`opencode: digest instruction in ${file}`);
       entries.push({ harness: "opencode", file, kind: "instructions", value: digestFile });
     } catch (e) { lines.push(`opencode: priming FAILED (${e.message})`); }
+  }
+  return { lines, entries };
+}
+function registerGuard(canonical, home, targets) {
+  const configured = new Set(targets.map((t) => t.harness));
+  const script = join(canonical, "scripts", "guard.mjs").replace(/\\/g, "/");
+  const lines = [];
+  const entries = [];
+  const addHook = (harness, file, event, group) => {
+    try {
+      mergeHookJson(file, event, group, script);
+      lines.push(`${harness}: guard hook (${event}) in ${file}`);
+      entries.push({ harness, file, kind: "hook", hook: event, value: script });
+    } catch (e) { lines.push(`${harness}: guard FAILED (${e.message})`); }
+  };
+  if (configured.has("claude")) {
+    addHook("claude", join(home, ".claude", "settings.json"), "PreToolUse", { matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: `node "${script}" --hook`, timeout: 10 }] });
+  }
+  if (configured.has("codex")) {
+    addHook("codex", join(home, ".codex", "hooks.json"), "PreToolUse", { matcher: "Bash|apply_patch", hooks: [{ type: "command", command: `node "${script}" --hook`, timeout: 10 }] });
+  }
+  if (configured.has("gemini")) {
+    addHook("gemini", join(home, ".gemini", "settings.json"), "BeforeTool", { matcher: "run_shell_command|write_file|replace|edit_file|write_to_file", hooks: [{ type: "command", name: "factory-guard", command: `node "${script}" --hook`, timeout: 10000 }] });
   }
   return { lines, entries };
 }
@@ -328,14 +352,15 @@ function runInstall(opts = {}) {
   const registered = opts.skipMcp ? { lines: ["mcp registration skipped"], files: [] } : registerMcp(canonical, home, !!opts.noCli);
   const mcp = registered.lines;
   const priming = registerPriming(canonical, home, targets);
+  const guards = registerGuard(canonical, home, targets);
   const manifestPath = join(canonical, "install-manifest.json");
-  writeFileSync(manifestPath, JSON.stringify({ version, installedAt: new Date().toISOString(), canonical, source: sourceRoot, placements, instructions, mcpFiles: registered.files, mcp, priming: priming.entries }, null, 2) + "\n");
+  writeFileSync(manifestPath, JSON.stringify({ version, installedAt: new Date().toISOString(), canonical, source: sourceRoot, placements, instructions, mcpFiles: registered.files, mcp, priming: priming.entries, guards: guards.entries }, null, 2) + "\n");
   let verifyOk = null;
   if (!opts.skipVerify) {
     const d = spawnSync(process.execPath, [join(canonical, "scripts", "check-skills.mjs")], { encoding: "utf8", timeout: 120000, maxBuffer: 1024 * 1024 });
     verifyOk = d.status === 0;
   }
-  return { canonical, targets: targets.map((t) => t.harness), placed, pruned, manifest: manifestPath, mcp, priming: priming.lines, instructions, verifyOk, version };
+  return { canonical, targets: targets.map((t) => t.harness), placed, pruned, manifest: manifestPath, mcp, priming: priming.lines, guards: guards.lines, instructions, verifyOk, version };
 }
 function runUninstall(opts = {}) {
   const home = resolve(opts.home || homedir());
@@ -350,7 +375,10 @@ function runUninstall(opts = {}) {
     for (const file of m.mcpFiles || []) removeMcp(file);
     for (const entry of m.priming || []) {
       if (entry.kind === "instructions") removeOpencodeInstructions(entry.file, entry.value);
-      else if (entry.kind === "hook") removeHookJson(entry.file, entry.value);
+      else if (entry.kind === "hook") removeHookJson(entry.file, entry.hook || "SessionStart", entry.value);
+    }
+    for (const entry of m.guards || []) {
+      if (entry.kind === "hook") removeHookJson(entry.file, entry.hook || "PreToolUse", entry.value);
     }
   } catch { /* manifest unreadable: still remove the canonical copy */ }
   if (existsSync(canonical)) {
@@ -425,15 +453,18 @@ function runFixtures() {
     const r1 = runInstall({ home, skillsDir: custom, noCli: true, skipVerify: true });
     check("install places skills for detected harnesses and a custom skills dir", r1.placed > 0 && existsSync(join(home, ".claude", "skills", "triaging-requests", "SKILL.md")) && existsSync(join(home, ".agents", "skills", "triaging-requests", "SKILL.md")) && existsSync(join(custom, "triaging-requests", "SKILL.md")), JSON.stringify(r1.targets));
     check("install adds a managed instruction block and keeps user content", readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("Keep this.") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes(BOOTSTRAP_START) && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("factory-knowledge") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("result envelope") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("digest.md") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("todo_add") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("todo.mjs") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("goal_add") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("goal.mjs") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("doctor.mjs") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("status.mjs") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("harness-smoke.mjs") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("search`, `status`, `recall`"), "claude block");
+    const bootstrapBlock = readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8");
+    check("managed block covers guard, lifecycle and priming", bootstrapBlock.includes("guard.mjs") && bootstrapBlock.includes("PreToolUse") && bootstrapBlock.includes("pre-commit") && bootstrapBlock.includes("prune") && bootstrapBlock.includes("--ttl") && bootstrapBlock.includes("redacted") && bootstrapBlock.includes("latest handoff"), "bootstrap lifecycle");
     check("install writes managed instruction blocks for copilot and windsurf", readFileSync(join(home, ".copilot", "copilot-instructions.md"), "utf8").includes(BOOTSTRAP_START) && readFileSync(join(home, ".codeium", "windsurf", "memories", "global_rules.md"), "utf8").includes(BOOTSTRAP_START), "copilot/windsurf block");
     check("install registers json and toml harness MCP configs", existsSync(join(home, ".cursor", "mcp.json")) && readFileSync(join(home, ".codex", "config.toml"), "utf8").includes("[mcp_servers.factory-knowledge]") && readFileSync(join(home, ".codex", "config.toml"), "utf8").includes("model = \"x\"") && JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8")).mcp.servers["factory-knowledge"].protocol === "legacy", "mcp configs");
-    check("install writes canonical copy and manifest", existsSync(join(r1.canonical, "scripts", "agents.mjs")) && existsSync(join(r1.canonical, "scripts", "install.mjs")) && existsSync(join(r1.canonical, "scripts", "doctor.mjs")) && existsSync(join(r1.canonical, "scripts", "goal.mjs")) && existsSync(join(r1.canonical, "scripts", "status.mjs")) && existsSync(join(r1.canonical, "scripts", "harness-smoke.mjs")) && existsSync(join(r1.canonical, "skills", "triaging-requests", "SKILL.md")) && existsSync(join(home, ".factory", "install-manifest.json")), r1.canonical);
+    check("install writes canonical copy and manifest", existsSync(join(r1.canonical, "scripts", "agents.mjs")) && existsSync(join(r1.canonical, "scripts", "install.mjs")) && existsSync(join(r1.canonical, "scripts", "doctor.mjs")) && existsSync(join(r1.canonical, "scripts", "goal.mjs")) && existsSync(join(r1.canonical, "scripts", "status.mjs")) && existsSync(join(r1.canonical, "scripts", "harness-smoke.mjs")) && existsSync(join(r1.canonical, "scripts", "guard.mjs")) && existsSync(join(r1.canonical, "scripts", "handoff.mjs")) && existsSync(join(r1.canonical, "scripts", "adopt-repo.mjs")) && existsSync(join(r1.canonical, "skills", "triaging-requests", "SKILL.md")) && existsSync(join(home, ".factory", "install-manifest.json")), r1.canonical);
     const claudeSettings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
     const geminiSettings = JSON.parse(readFileSync(join(home, ".gemini", "settings.json"), "utf8"));
     const codexHooks = JSON.parse(readFileSync(join(home, ".codex", "hooks.json"), "utf8"));
     const opencodeConfig = JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8"));
     const digestPath = join(r1.canonical, "memory", "digest.md").replace(/\\/g, "/");
     check("install registers memory priming hooks and opencode digest instruction", JSON.stringify(claudeSettings.hooks?.SessionStart || "").includes("memory-prime.mjs") && JSON.stringify(geminiSettings.hooks?.SessionStart || "").includes("memory-prime.mjs") && JSON.stringify(codexHooks.hooks?.SessionStart || "").includes("memory-prime.mjs") && opencodeConfig.instructions.includes(digestPath) && existsSync(join(r1.canonical, "memory", "digest.md")), "priming");
+    check("install registers Claude, Codex and Gemini guard hooks", JSON.stringify(claudeSettings.hooks?.PreToolUse || "").includes("guard.mjs") && JSON.stringify(claudeSettings.hooks?.PreToolUse || "").includes("--hook") && JSON.stringify(codexHooks.hooks?.PreToolUse || "").includes("guard.mjs") && JSON.stringify(codexHooks.hooks?.PreToolUse || "").includes("apply_patch") && JSON.stringify(geminiSettings.hooks?.BeforeTool || "").includes("guard.mjs") && JSON.stringify(geminiSettings.hooks?.BeforeTool || "").includes("run_shell_command"), "guard hooks");
     const primeDir = join(root, "prime-memory");
     mkdirSync(primeDir, { recursive: true });
     writeFileSync(join(primeDir, "memory.jsonl"), JSON.stringify({ id: "m-prime", scope: "global", kind: "preference", text: "Prefer small checks", createdAt: "2026-01-01T00:00:00.000Z" }) + "\n");
@@ -454,6 +485,7 @@ function runFixtures() {
     check("re-install removes a skill and a script the new version no longer ships", r2.pruned === 1 && !existsSync(oldSkill) && !existsSync(join(r1.canonical, "scripts", "old-runner.mjs")), `pruned ${r2.pruned}`);
     check("install is idempotent", r2.placed === r1.placed && existsSync(join(home, ".claude", "skills", "triaging-requests", "SKILL.md")), `${r1.placed} ${r2.placed}`);
     check("re-install keeps one priming hook per harness", readFileSync(join(home, ".claude", "settings.json"), "utf8").split("memory-prime.mjs").length === 2 && readFileSync(join(home, ".codex", "hooks.json"), "utf8").split("memory-prime.mjs").length === 2 && readFileSync(join(home, ".gemini", "settings.json"), "utf8").split("memory-prime.mjs").length === 2 && JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8")).instructions.filter((x) => x === digestPath).length === 1, "duplicate priming");
+    check("re-install keeps one guard hook per harness", readFileSync(join(home, ".claude", "settings.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(join(home, ".codex", "hooks.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(join(home, ".gemini", "settings.json"), "utf8").split("guard.mjs").length === 2, "duplicate guard");
     check("re-install keeps one managed block", readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").split(BOOTSTRAP_START).length === 2, "duplicate block");
     const u = runUninstall({ home });
     check("uninstall removes placements and canonical code, keeps stores", u.removed > 0 && !existsSync(join(home, ".claude", "skills", "triaging-requests")) && !existsSync(join(custom, "triaging-requests")) && !existsSync(join(home, ".factory", "scripts")) && !existsSync(join(home, ".factory", "install-manifest.json")), JSON.stringify(u));
@@ -462,6 +494,7 @@ function runFixtures() {
     const opencodeAfter = JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8"));
     check("uninstall removes managed instructions and MCP entries, keeps user config", claudeAfter.includes("Keep this.") && !claudeAfter.includes(BOOTSTRAP_START) && !("factory-knowledge" in cursorAfter.mcpServers) && !("factory-knowledge" in opencodeAfter.mcp.servers) && !readFileSync(join(home, ".copilot", "copilot-instructions.md"), "utf8").includes(BOOTSTRAP_START) && !readFileSync(join(home, ".codeium", "windsurf", "memories", "global_rules.md"), "utf8").includes(BOOTSTRAP_START), "uninstall cleanup");
     check("uninstall removes memory priming config", !claudeAfter.includes("memory-prime.mjs") && !readFileSync(join(home, ".codex", "hooks.json"), "utf8").includes("memory-prime.mjs") && !readFileSync(join(home, ".gemini", "settings.json"), "utf8").includes("memory-prime.mjs") && !(opencodeAfter.instructions || []).some((x) => String(x).includes("digest.md")), "priming cleanup");
+    check("uninstall removes guard hooks", !readFileSync(join(home, ".claude", "settings.json"), "utf8").includes("guard.mjs") && !readFileSync(join(home, ".codex", "hooks.json"), "utf8").includes("guard.mjs") && !readFileSync(join(home, ".gemini", "settings.json"), "utf8").includes("guard.mjs"), "guard cleanup");
     mkdirSync(join(home, ".factory", "memory"), { recursive: true });
     mkdirSync(join(home, ".factory", "context"), { recursive: true });
     mkdirSync(join(home, ".factory", "todo"), { recursive: true });
@@ -549,6 +582,7 @@ function main(argv) {
   console.log(`install: canonical copy at ${r.canonical}`);
   console.log(`install: harnesses [${r.targets.join(", ") || "none detected"}]; skill placements: ${r.placed}; removed skills: ${r.pruned ?? 0}`);
   for (const line of r.mcp || []) console.log(`install: mcp ${line}`);
+  for (const line of r.guards || []) console.log(`install: guard ${line}`);
   if (r.verifyOk !== null) console.log("install: check-skills " + (r.verifyOk ? "ok" : "FAILED - run node " + join(r.canonical, "scripts", "check-skills.mjs")));
   if (r.dryRun) console.log("install: dry run, nothing written");
   console.log(`install: next: run node "${join(r.canonical, "scripts", "agents.mjs")}" write in each repo that wants the tier agents`);

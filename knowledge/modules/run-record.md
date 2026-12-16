@@ -32,4 +32,4 @@ Gotchas:
 - The report `Chain:` line duplicates the header Chain; the checker validates
   the `## Report` section separately.
 
-Basis: scripts/run-record.mjs@5acca5abe31b, skills/orchestrating-factory/SKILL.md@a96f7e39cc8e
+Basis: scripts/run-record.mjs@5acca5abe31b, skills/orchestrating-factory/SKILL.md@803ad8a0cb87

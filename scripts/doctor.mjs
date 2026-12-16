@@ -85,6 +85,15 @@ function mcpConfigHasServer(file) {
   }
 }
 
+function hookPresent(entry) {
+  try {
+    const data = JSON.parse(fs.readFileSync(entry.file, "utf8"));
+    const groups = data.hooks && data.hooks[entry.hook || "PreToolUse"];
+    return Array.isArray(groups) && groups.some((g) => Array.isArray(g.hooks) && g.hooks.some((h) => typeof h.command === "string" && h.command.includes(entry.value)));
+  } catch {
+    return false;
+  }
+}
 function primingPresent(entry) {
   try {
     if (entry.kind === "instructions") {
@@ -158,6 +167,11 @@ export function runDoctor(opts = {}) {
     if (primingEntries.length === 0) add("priming", "warn", "no memory priming entries registered; run doctor --fix or reinstall");
     else add("priming", badPriming.length === 0 ? "ok" : "fail", badPriming.length ? `missing memory priming in: ${badPriming.map((e) => e.harness).join(", ")}` : `${primingEntries.length} priming entries configured`);
 
+    const guardEntries = Array.isArray(manifest.guards) ? manifest.guards : [];
+    const badGuards = guardEntries.filter((entry) => !hookPresent(entry));
+    if (guardEntries.length === 0) add("guards", "warn", "no guard hooks registered; run installer or guard.mjs manually");
+    else add("guards", badGuards.length === 0 ? "ok" : "fail", badGuards.length ? `missing guard hook in: ${badGuards.map((e) => e.harness).join(", ")}` : `${guardEntries.length} guard hook entries configured`);
+
     const knowledge = scanKnowledge(canonical, manifest.source);
     if (knowledge.stale.length > 0) add("knowledge-hashes", "fail", `${knowledge.stale.length} stale: ${knowledge.stale.slice(0, 5).join("; ")}`);
     else if (knowledge.unresolved > 0) add("knowledge-hashes", "warn", `${knowledge.checked} checked, ${knowledge.unresolved} refs could not be resolved (source clone absent)`);
@@ -167,6 +181,7 @@ export function runDoctor(opts = {}) {
     add("instructions", "fail", "no manifest to verify instructions");
     add("mcp", "fail", "no manifest to verify MCP configs");
     add("priming", "fail", "no manifest to verify memory priming");
+    add("guards", "fail", "no manifest to verify guard hooks");
     add("knowledge-hashes", "fail", "no manifest to locate source for hash checks");
   }
 
@@ -262,11 +277,13 @@ function runCheck() {
     const claudeSettingsFile = path.join(home, ".claude", "settings.json");
     const brokenSettings = JSON.parse(fs.readFileSync(claudeSettingsFile, "utf8"));
     brokenSettings.hooks.SessionStart = brokenSettings.hooks.SessionStart.filter((g) => !JSON.stringify(g).includes("memory-prime.mjs"));
+    brokenSettings.hooks.PreToolUse = brokenSettings.hooks.PreToolUse.filter((g) => !JSON.stringify(g).includes("guard.mjs"));
     fs.writeFileSync(claudeSettingsFile, JSON.stringify(brokenSettings, null, 2) + "\n");
     const badPriming = runDoctor({ home, env: cleanEnv });
     check("doctor reports missing memory priming", badPriming.failed.includes("priming"), JSON.stringify(badPriming.failed));
+    check("doctor reports missing guard hooks", badPriming.failed.includes("guards"), JSON.stringify(badPriming.failed));
     const fixed = runDoctorFix({ home, env: cleanEnv, noCli: true });
-    check("doctor --fix restores installation drift", fixed.result.ok === true && fixed.result.failed.length === 0 && fs.readFileSync(claudeSettingsFile, "utf8").includes("memory-prime.mjs"), JSON.stringify(fixed.result.failed));
+    check("doctor --fix restores installation drift", fixed.result.ok === true && fixed.result.failed.length === 0 && fs.readFileSync(claudeSettingsFile, "utf8").includes("memory-prime.mjs") && fs.readFileSync(claudeSettingsFile, "utf8").includes("guard.mjs"), JSON.stringify(fixed.result.failed));
 
     const jsonOutput = runDoctor({ home, env: cleanEnv });
     check("doctor returns structured checks", jsonOutput.checks.length >= 7 && jsonOutput.checks.every((c) => c.name && c.status && typeof c.detail === "string"), JSON.stringify(jsonOutput.checks));
@@ -277,7 +294,7 @@ function runCheck() {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-  if (!problems.length) console.log("doctor --check: ok - clean install, instruction, MCP, placement, priming, stale-hash and fix fixtures pass");
+  if (!problems.length) console.log("doctor --check: ok - clean install, instruction, MCP, placement, priming, guard, stale-hash and fix fixtures pass");
   return problems.length ? 1 : 0;
 }
 

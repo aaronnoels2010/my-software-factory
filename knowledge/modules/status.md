@@ -38,4 +38,4 @@ Gotchas:
 - The knowledge section reads `knowledge/` from the factory root, not from the
   project folder; pass `--root` when checking another checkout.
 
-Basis: scripts/status.mjs@42685a7d70df, scripts/doctor.mjs@da8b708c3379, scripts/knowledge-mcp.mjs@b26861f4455b
+Basis: scripts/status.mjs@42685a7d70df, scripts/doctor.mjs@8f1f14354a2f, scripts/knowledge-mcp.mjs@b26861f4455b

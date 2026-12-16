@@ -15,7 +15,7 @@ Track this checklist:
 - [ ] 2. Durable facts saved to memory; stale entries corrected or removed
 - [ ] 3. Long output stored in context with a label
 - [ ] 4. Verification command known (from knowledge/adoption.md or the exit test)
-- [ ] 5. Handoff written with `scripts/handoff.mjs`
+- [ ] 5. Handoff written with `scripts/handoff.mjs` (secret values redacted)
 - [ ] 6. Handoff checked against the working tree and the stores
 ```
 
@@ -42,7 +42,9 @@ node <factory>/scripts/handoff.mjs \
 Default output is `runs/<YYYYMMDD>-handoff/HANDOFF.md` under the project folder.
 Use `--project DIR` for another folder, `--out FILE` for a custom path,
 `--verify CMD` to override the command read from `knowledge/adoption.md`,
-`--stdout` to print the file, and `--json` for a structured result.
+`--stdout` to print the file, and `--json` for a structured result. Secret
+values in the summary, next step and verify command are redacted. The latest
+project handoff is injected at session start where priming hooks are supported.
 On a harness with the factory MCP server, read goals and todos with
 `goal_list`, `todo_list`, `recall` and `context_search` before writing.
 
@@ -59,8 +61,8 @@ On a harness with the factory MCP server, read goals and todos with
   exact paths, commands and ids.
 - A handoff does not replace the reply or the result envelope. The session reply
   still ends with `Outcome` through `Learned`.
-- Keep secrets out of the handoff, memory and context. Reference the secret's
-  location instead.
+- Keep secrets out of the handoff, memory and context. The CLI redacts secret
+  values, but reference the secret's location instead of pasting it.
 - The handoff is a snapshot; do not copy it into `knowledge/` unless a fact in
   it is durable and belongs in a knowledge page.
 

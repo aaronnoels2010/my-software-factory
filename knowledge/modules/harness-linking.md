@@ -19,10 +19,13 @@ Depended on by: nothing
 | A re-install replaces the canonical folders and removes skills the old manifest placed but this version no longer ships | `scripts/install.mjs` |
 | `~/.agents/skills` is always filled; other harness dirs are filled when detected | `scripts/install.mjs --check` |
 | The managed `<!-- factory:start -->` block keeps user text, is replaced in place on re-install, and is removed on uninstall | `scripts/install.mjs --check` |
-| Copilot and Windsurf receive a managed instruction block alongside Claude Code, Codex, Gemini and OpenCode, and the block names the status, harness-smoke, skill-eval, handoff, adopt-repo and run-record commands | `scripts/install.mjs --check` |
+| Copilot and Windsurf receive a managed instruction block alongside Claude Code, Codex, Gemini and OpenCode, and the block names the status, harness-smoke, skill-eval, handoff, adopt-repo, guard and run-record commands plus the memory prune/compact and context TTL/prune lifecycle | `scripts/install.mjs --check` |
 | JSON and TOML MCP entries are added for detected harnesses and removed on uninstall | `scripts/install.mjs --check` |
-| Session priming is added once per harness (SessionStart hooks for Claude Code, Codex and Gemini; digest path in OpenCode `instructions`), removed on uninstall, and the hook prints valid SessionStart JSON with the digest, open goals and open todos | `scripts/install.mjs --check` |
-| The doctor fails on a missing canonical file, manifest, skill placement, instruction block, MCP entry, session priming, stale knowledge hash or unwritable memory, context, todo or goal store; `--fix` re-applies the install and re-checks | `scripts/doctor.mjs --check` |
+| Session priming is added once per harness (SessionStart hooks for Claude Code, Codex and Gemini; digest path in OpenCode `instructions`), removed on uninstall, and the hook prints valid SessionStart JSON with the latest handoff, digest, open goals and open todos | `scripts/install.mjs --check` |
+| The doctor fails on a missing canonical file, manifest, skill placement, instruction block, MCP entry, session priming, guard hook, stale knowledge hash or unwritable memory, context, todo or goal store; `--fix` re-applies the install and re-checks | `scripts/doctor.mjs --check` |
+| The installer registers `guard.mjs --hook` once per harness (Claude Code and Codex `PreToolUse`, Gemini `BeforeTool`) and removes those hooks on uninstall; the doctor verifies them | `scripts/install.mjs --check`, `scripts/doctor.mjs --check` |
+| `adopt-repo.mjs` installs executable `pre-commit` (`--staged`) and `pre-push` guards in a git repo, is idempotent, and leaves existing user hooks untouched | `scripts/adopt-repo.mjs --check` |
+| The managed block and guide mention `guard.mjs`, memory prune/compact and context TTL/expiry, and the installer's fixtures assert those lines | `scripts/install.mjs --check` |
 | `--update` snapshots `memory/`, `context/`, `todo/` and `goal/`, fast-forwards the source checkout, reinstalls and runs the doctor | `scripts/install.mjs --check` |
 
 ## Gotchas
@@ -34,4 +37,4 @@ Depended on by: nothing
 - Codex SessionStart hooks must be trusted once with `/hooks` before they run; the installer prints that reminder.
 - Cursor keeps user rules in its settings, and Continue and Qwen have no global instruction file; they receive skills (Cursor also MCP) but no managed block.
 
-Basis: scripts/link-skills.sh@f9556a2624e3, scripts/check-links.mjs@c9021a2a3458, scripts/install.mjs@8116d736cac0, scripts/doctor.mjs@da8b708c3379, scripts/memory-prime.mjs@22e8c407def6, scripts/status.mjs@42685a7d70df, scripts/harness-smoke.mjs@c5dcc1dbcde3
+Basis: scripts/link-skills.sh@f9556a2624e3, scripts/check-links.mjs@c9021a2a3458, scripts/install.mjs@4d966536de5c, scripts/doctor.mjs@8f1f14354a2f, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/handoff.mjs@534a2099905f, scripts/adopt-repo.mjs@6a986bbdebbf, scripts/guard.mjs@55a801ec675f, scripts/status.mjs@42685a7d70df, scripts/harness-smoke.mjs@c5dcc1dbcde3
