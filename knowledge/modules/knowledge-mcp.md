@@ -52,4 +52,4 @@ Gotchas:
 - `status` runs the install check and knowledge scan by default; pass
   `includeInstall: false` or `includeKnowledge: false` to keep it small.
 
-Basis: scripts/knowledge-mcp.mjs@8b9ee39ab567, scripts/status.mjs@54f274cbc2f9, opencode.jsonc@04945a3490f8
+Basis: scripts/knowledge-mcp.mjs@fba5d58ab22b, scripts/status.mjs@54f274cbc2f9, opencode.jsonc@04945a3490f8

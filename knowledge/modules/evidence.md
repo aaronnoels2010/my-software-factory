@@ -53,4 +53,4 @@ Gotchas:
 - Reinstall and `--update` preserve `evidence/`, but do not merge or rewrite the
   ledger. Back it up externally if needed.
 
-Basis: scripts/evidence.mjs@89d0bd780a91, scripts/workspace-store.mjs@574328e3a585, scripts/knowledge-mcp.mjs@8b9ee39ab567, scripts/status.mjs@54f274cbc2f9, scripts/doctor.mjs@189dee9b6650, scripts/install.mjs@33d06770de61
+Basis: scripts/evidence.mjs@89d0bd780a91, scripts/workspace-store.mjs@574328e3a585, scripts/knowledge-mcp.mjs@fba5d58ab22b, scripts/status.mjs@54f274cbc2f9, scripts/doctor.mjs@189dee9b6650, scripts/install.mjs@33d06770de61

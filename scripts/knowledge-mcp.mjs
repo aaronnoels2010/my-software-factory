@@ -995,10 +995,9 @@ function searchBodies(workRoot, config, terms, limit) {
     }
     return { results, truncated };
   }
-  const files = walkCode(workRoot, config);
-  let truncated = files.length > config.cap.aiFiles;
+  let truncated = false;
   let bytes = 0;
-  for (const rel of files.slice(0, config.cap.aiFiles)) {
+  for (const rel of walkCode(workRoot, config)) {
     if (results.length >= limit) break;
     if (bytes > 30 * 1024 * 1024) {
       truncated = true;
@@ -1014,6 +1013,7 @@ function searchBodies(workRoot, config, terms, limit) {
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i += 1) {
       if (!terms.some((term) => lines[i].toLowerCase().includes(term))) continue;
+      if (results.length >= config.cap.aiFiles) return { results, truncated: true };
       results.push(bodyResult(rel, i + 1, lines[i].trim()));
       break;
     }
@@ -2175,6 +2175,26 @@ async function runCheck() {
     );
     must(bodies.results.some((r) => r.path === "src/a.ts"), "search: tier 2 missed a code hit");
     must(bodies.tier === 2, `search: tier 2 reported ${bodies.tier}`);
+
+    fs.writeFileSync(path.join(codeRoot, "src", "b.ts"), "export const other = 1;\n");
+    fs.writeFileSync(path.join(codeRoot, "src", "c.ts"), "export const vbnlast = 1;\n");
+    fs.writeFileSync(path.join(codeRoot, "src", "d.ts"), "export const vbnlast = 2;\n");
+    fs.writeFileSync(
+      path.join(codeRoot, CONFIG_NAME),
+      JSON.stringify({ code: ["src/**"], cap: { aiFiles: 1 }, facets: {} })
+    );
+    const savedPath = process.env.PATH;
+    process.env.PATH = path.join(codeRoot, "no-such-bin");
+    try {
+      const capped = searchTiered(codeRoot, "vbnlast", undefined, 5, 2);
+      must(
+        capped.results.map((r) => r.path).join(",") === "src/c.ts",
+        `search: without rg the cap must count matched files, got ${capped.results.map((r) => r.path).join(",") || "nothing"}`
+      );
+      must(capped.truncated === true, "search: without rg a second match past the cap must report truncated");
+    } finally {
+      process.env.PATH = savedPath;
+    }
 
     fs.writeFileSync(path.join(codeRoot, CONFIG_NAME), "{ oops");
     const broken = searchTiered(codeRoot, "zqxmark", undefined, 5, 2);
