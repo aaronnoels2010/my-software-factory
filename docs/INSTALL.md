@@ -11,7 +11,7 @@ node <clone>/scripts/install.mjs
 It needs no shell, no git and no dependency. It:
 
 1. Places one canonical copy under `~/.factory/` (`%USERPROFILE%\.factory\` on
-   Windows) with `scripts/`, `skills/` and `knowledge/`.
+   Windows) with `scripts/`, `skills/`, `knowledge/`, `evals/` and `docs/`.
 2. Copies every skill into each detected harness skill folder. The shared
    `~/.agents/skills` folder is always filled, because Codex, OpenCode, Cline
    and other harnesses read it.
@@ -30,9 +30,9 @@ It needs no shell, no git and no dependency. It:
    (BeforeTool) that call `guard.mjs --hook` before shell and file-write tools.
 7. Writes `~/.factory/install-manifest.json` for `--uninstall`.
 
-Reinstall is safe: it replaces `scripts/`, `skills/` and `knowledge/` and
-removes skills the new version no longer ships. It keeps `memory/`,
-`context/`, `todo/` and `goal/`.
+Reinstall is safe: it replaces `scripts/`, `skills/`, `knowledge/`, `evals/`
+and `docs/` and removes skills the new version no longer ships. It keeps
+`memory/`, `context/`, `todo/`, `goal/`, `evidence/` and `context-index/`.
 
 | Flag | Effect |
 | --- | --- |
@@ -41,8 +41,8 @@ removes skills the new version no longer ships. It keeps `memory/`,
 | `--link` | Symlink skill folders instead of copying them. |
 | `--skip-mcp` | Do not register the MCP server. |
 | `--skip-verify` | Do not run `check-skills.mjs` after install. |
-| `--uninstall` | Remove placements, managed instruction blocks, MCP entries, priming hooks and guard hooks; keep `memory/`, `context/`, `todo/` and `goal/`. |
-| `--update` | Snapshot `memory/`, `context/`, `todo/` and `goal/` into `~/.factory/backups/`, run `git pull --ff-only` in the source checkout when present, reinstall and run the doctor. |
+| `--uninstall` | Remove placements, managed instruction blocks, MCP entries, priming hooks and guard hooks; keep `memory/`, `context/`, `todo/`, `goal/`, `evidence/` and `context-index/`. |
+| `--update` | Snapshot `memory/`, `context/`, `todo/`, `goal/`, `evidence/` and `context-index/` into `~/.factory/backups/`, run `git pull --ff-only` in the source checkout when present, reinstall and run the doctor. |
 | `--dry-run` | Print the plan and write nothing. |
 | `--check` | Run the installer self-test fixtures. |
 
@@ -68,7 +68,21 @@ Run a script with node from the canonical copy:
 ```bash
 node ~/.factory/scripts/check-skills.mjs
 node ~/.factory/scripts/agents.mjs write
+node ~/.factory/scripts/skill-eval.mjs --check --suite outcome
+node ~/.factory/scripts/improve-factory.mjs --check
+node ~/.factory/scripts/evidence.mjs --check
+node ~/.factory/scripts/context-index.mjs --check
+node ~/.factory/scripts/status.mjs --check
 ```
+
+Outcome results are JSONL under `~/.factory/runs/<date>-skill-eval-outcome-<runId>/`
+by default; pass `--out DIR` to write elsewhere. Existing evidence directories
+are never overwritten. The four persistent stores are unchanged. The
+evaluator checks content and requested artifacts, not just process exit codes. The improvement engine
+creates only isolated candidates by default and must leave the canonical tree
+untouched. See [OUTCOMES.md](OUTCOMES.md) for suite, live-eval and candidate
+commands. Applying, installing or promoting a candidate is a separate action
+that requires explicit owner approval.
 
 ## Health check
 
@@ -81,8 +95,9 @@ node ~/.factory/scripts/doctor.mjs
 
 It checks Node 24+, the canonical copy and manifest, every skill placement,
 the managed instruction blocks, the MCP config entries, memory priming hooks,
-guard hooks, stale knowledge hashes and whether the memory, context, todo and
-goal folders are writable. It exits 1 on a failure. `--json` prints the
+guard hooks, stale knowledge hashes, the evidence ledger and context index,
+and whether the memory, context, todo, goal, evidence and context-index folders
+are writable. It exits 1 on a failure. `--json` prints the
 structured checks and `--home DIR` checks another home folder. `--fix`
 re-applies the install to restore placements, instruction blocks, MCP entries,
 priming hooks and guard hooks after drift, then re-checks. `--check` runs its
@@ -92,10 +107,13 @@ own fixture self-test.
 
 `node ~/.factory/scripts/status.mjs` prints one compact factory status: open
 goals and todos for the current folder, memory and digest state, recent
-context, stale knowledge hashes and install health. `--json` prints the object,
-`--no-install` and `--no-knowledge` skip the slower scans, `--project`, `--root`
-and `--home` override paths, and `--check` runs fixtures. The `factory-knowledge`
-MCP server exposes the same object as the `status` tool.
+context, outcome evidence rollup, context index freshness, stale knowledge
+hashes and install health. `--json` prints the object,
+`--no-install` and `--no-knowledge` skip the slower scans, `--project` selects
+active goals, todos and the context index (default cwd), `--root` selects the
+factory checkout for knowledge and install checks, `--home` overrides the
+factory home, and `--check` runs fixtures. The `factory-knowledge` MCP server
+exposes the same object as the `status` tool.
 
 `node ~/.factory/scripts/harness-smoke.mjs` runs one fixed prompt through each
 available CLI harness (Claude Code, OpenCode, Copilot) in a temporary project,
@@ -231,14 +249,62 @@ as a SessionStart hook, and OpenCode loads `digest.md` through its
 `instructions` (its MCP tools cover goals and todos). Run
 `node <factory>/scripts/doctor.mjs --fix` if a config loses the hook.
 
+### Evidence ledger and route advice
+
+Outcome results stay in their run directory and can be imported into an
+append-only local ledger at `~/.factory/evidence/events.jsonl`:
+
+```bash
+node scripts/evidence.mjs import runs/<run-id>/outcome/results.jsonl
+node scripts/evidence.mjs import runs/<run-id>/outcome
+node scripts/evidence.mjs add --kind note --text "CI regression" --target skills/improving-factory/SKILL.md --ok
+node scripts/evidence.mjs list --limit 50
+node scripts/evidence.mjs rollup --json
+node scripts/evidence.mjs advice --min-samples 2 --min-success 0.8 --json
+```
+
+`import` accepts outcome `results.jsonl` files or a run directory and skips
+already captured records; append writes use a lock and redact secrets. `rollup`
+groups outcome records by route, harness and model; unknown token and cost
+values remain `null` and are not treated as zero. `advice` ranks eligible
+routes by lowest known average cost, then lowest known average latency, then
+lexically. It is an advisory report only: it never rewrites routes, tiers or
+configuration and returns `applied: false`.
+
+### Context index and packs
+
+The context index is a rebuildable local SQLite/FTS5 cache at
+`~/.factory/context-index/index-<root-hash>.sqlite`. It indexes Markdown,
+scripts, evals, CI files and repo-map facets with line ranges, heading
+chunks, freshness hashes and extracted links/imports/Basis edges:
+
+```bash
+node scripts/context-index.mjs build --incremental
+node scripts/context-index.mjs status --json
+node scripts/context-index.mjs search "outcome signature"
+node scripts/context-index.mjs pack --query "improvement gates" --budget 4000
+node scripts/context-index.mjs impact skills/improving-factory/SKILL.md --json
+```
+
+`pack` returns a prompt-sized context pack with citations, headings, token
+estimates and stale-source warnings. `impact` returns outgoing/incoming links
+and reachable stale files from extracted references. The index skips symlinks,
+ignored directories and oversized/binary files, redacts secret-looking lines
+before indexing, and is always safe to rebuild. It is a cache, not source of
+truth: `knowledge/` Markdown and the code remain canonical.
+
 The `factory-knowledge` MCP server exposes `status`, `remember`, `recall`,
 `context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`,
 `todo_update`, `todo_remove`, `goal_add`, `goal_list`, `goal_update`,
-`goal_done` and `goal_remove`. With no MCP, the CLI is the fallback;
-management commands (`update`, `forget`, `digest`, `export`, `import`, `run`,
-`prune`, `start`, `done`, `block`, `clear`, `reopen`) are CLI-only.
-`FACTORY_HOME`, `FACTORY_MEMORY_DIR`, `FACTORY_CONTEXT_DIR`, `FACTORY_TODO_DIR`
-and `FACTORY_GOAL_DIR` override the default paths. Never store secrets.
+`goal_done`, `goal_remove`, `evidence_add`, `evidence_list`, `evidence_rollup`,
+`evidence_advice`, `context_index_build`, `context_index_status`,
+`context_index_search`, `context_pack` and `context_impact`. With no MCP, the CLI
+is the fallback; management commands (`update`, `forget`, `digest`, `export`,
+`import`, `run`, `prune`, `start`, `done`, `block`, `clear`, `reopen`) are
+CLI-only. `FACTORY_HOME`, `FACTORY_MEMORY_DIR`, `FACTORY_CONTEXT_DIR`,
+`FACTORY_TODO_DIR`, `FACTORY_GOAL_DIR`, `FACTORY_EVIDENCE_DIR`,
+`FACTORY_CONTEXT_INDEX_DIR` and `FACTORY_CONTEXT_INDEX_DB` override the default
+paths. Never store secrets.
 
 ## Quality evals
 
@@ -293,8 +359,11 @@ Do not edit a skill inside a harness folder. Edit it in the clone.
 
 The server answers `map`, `search`, `status`, `remember`, `recall`,
 `context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`,
-`todo_update`, `todo_remove`, `goal_add`, `goal_list`, `goal_update`, `goal_done`
-and `goal_remove`. It needs no dependency.
+`todo_update`, `todo_remove`, `goal_add`, `goal_list`, `goal_update`, `goal_done`,
+`goal_remove`, `evidence_add`, `evidence_list`, `evidence_rollup`,
+`evidence_advice`, `context_index_build`, `context_index_status`,
+`context_index_search`, `context_pack` and `context_impact`. It needs no
+dependency.
 
 ```bash
 node scripts/knowledge-mcp.mjs --check

@@ -51,7 +51,7 @@ export function readLevel(project) {
   return match ? match[1] : "";
 }
 
-function globToRegExp(pattern) {
+export function globToRegExp(pattern) {
   const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*");
   return new RegExp(`^${escaped}$`);
 }

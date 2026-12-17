@@ -1,19 +1,23 @@
 # Map
 
-What this repo is: a portable work environment and harness-neutral skill library for any AI harness, one skill per job, with persistent memory, a context store, a todo store, a goal store and a knowledge MCP server.
+What this repo is: a portable work environment and harness-neutral skill library for any AI harness, one skill per job, with persistent memory, a context store, a todo store, a goal store, an append-only evidence ledger, a rebuildable context index and a knowledge MCP server.
 
 | Module | Owns | Entry point | Page |
 | --- | --- | --- | --- |
 | skill-library | `skills/*/SKILL.md`, the contract | `skills/README.md:1` | modules/skill-library.md |
 | harness-linking | symlinks, installer and health check for each harness | `scripts/link-skills.sh:1` | modules/harness-linking.md |
 | validator | the rules a skill must pass | `scripts/check-skills.mjs:1` | modules/validator.md |
-| knowledge-mcp | the MCP server: map, search, status, memory, context, todo and goal tools | `scripts/knowledge-mcp.mjs:1` | modules/knowledge-mcp.md |
-| workspace-store | persistent memory, context, todo and goal stores, with CLI fallbacks | `scripts/workspace-store.mjs:1` | modules/workspace-store.md |
+| knowledge-mcp | the MCP server: map, search, status, memory, context, todo, goal, evidence and context-index tools | `scripts/knowledge-mcp.mjs:1` | modules/knowledge-mcp.md |
+| workspace-store | persistent memory, context, todo, goal and evidence stores, with CLI fallbacks | `scripts/workspace-store.mjs:1` | modules/workspace-store.md |
+| evidence-ledger | append-only outcome evidence capture, rollups and non-mutating route advice | `scripts/evidence.mjs:1` | modules/evidence.md |
+| context-index | rebuildable SQLite/FTS5 context index, citations, context packs and impact queries | `scripts/context-index.mjs:1` | modules/context-index.md |
 | repo-map | the scanner, the config and the facet pages | `scripts/repo-map-scan.mjs:1` | modules/repo-map.md |
 | tier-agents | T1/T2/T3 model IDs and the generated agent files | `scripts/agents.mjs:1` | `scripts/tiers.json` (no page yet) |
 | report-contract | the result envelope, its schema and checker | `scripts/check-report.mjs:1` | modules/report-contract.md |
 | evals | routing and skill quality benchmark cases, static and live | `evals/README.md:1` | `evals/` (no page yet) |
-| status | the compact dashboard of goals, todos, stores, knowledge and install health | `scripts/status.mjs:1` | modules/status.md |
+| outcome-eval | runnable outcome suites, JSONL results and artifact verification | `scripts/skill-eval.mjs:1` | `docs/OUTCOMES.md` |
+| improvement-engine | isolated improvement candidates, outcome comparison and canonical integrity | `scripts/improve-factory.mjs:1` | `skills/improving-factory/SKILL.md` |
+| status | the compact dashboard of goals, todos, stores, evidence, context index, knowledge and install health | `scripts/status.mjs:1` | modules/status.md |
 | harness-smoke | the live harness conformance smoke and its report | `scripts/harness-smoke.mjs:1` | modules/harness-smoke.md |
 | handoff | session handoff composed from stores, git and adoption | `scripts/handoff.mjs:1` | modules/handoff.md |
 | adopt-repo | one-command repository adoption, knowledge scaffold and git guard hooks | `scripts/adopt-repo.mjs:1` | modules/adopt-repo.md |

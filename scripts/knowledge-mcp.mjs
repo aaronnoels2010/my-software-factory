@@ -14,9 +14,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { remember, recall, addContext, searchContext, getContext, addTodo, listTodos, updateTodo, removeTodo, addGoal, listGoals, updateGoal, removeGoal, MEMORY_KINDS, MEMORY_SCOPES, TODO_STATUSES, GOAL_STATUSES } from "./workspace-store.mjs";
 import { buildStatus } from "./status.mjs";
+import { recordEvidence, listEvidence, computeRollup, readEvidence, adviceFromLedger } from "./evidence.mjs";
+import { buildIndex, searchIndex, contextPack, impactQuery, contextIndexStatus } from "./context-index.mjs";
 
 const SERVER_NAME = "factory-knowledge";
-const SERVER_VERSION = "1.5.0";
+const SERVER_VERSION = "1.6.0";
 const SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const GATES = ["plan", "protection", "evidence", "second-opinion", "report"];
 const SCOPES = ["all", "modules", "decisions", "skills", "runs", "facets"];
@@ -1330,6 +1332,127 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "evidence_add",
+    description:
+      "Append one local evidence record (outcome or generic) with secret redaction and idempotent deduplication. Never mutates routing or configuration.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        record: {
+          type: "object",
+          description:
+            "Evidence record. Outcome records need a boolean ok plus caseId, signature, target or runId.",
+        },
+      },
+      required: ["record"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "evidence_list",
+    description: "List recent local evidence records, optionally filtered by kind, target, harness or model.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string" },
+        target: { type: "string" },
+        harness: { type: "string" },
+        model: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 500, default: 50 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "evidence_rollup",
+    description: "Summarize local outcome evidence with pass rates and known latency, token and cost metrics. Unknown metrics stay null.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "evidence_advice",
+    description:
+      "Return read-only, evidence-only route advice from local outcome records. Never changes routing or configuration.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        minSamples: { type: "integer", minimum: 1, default: 2 },
+        minSuccessRate: { type: "number", minimum: 0, maximum: 1, default: 0.8 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "context_index_build",
+    description:
+      "Build or incrementally refresh the local, secret-redacted SQLite/FTS context index for the current project. Writes only the local index store.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        incremental: { type: "boolean", default: false },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "context_index_status",
+    description: "Report context index schema, freshness and stale source files without rebuilding it.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "context_index_search",
+    description:
+      "Search the local context index. Returns cited line ranges, freshness markers and estimated tokens without dumping whole files.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 2 },
+        mode: { type: "string", enum: ["any", "all"], default: "any" },
+        limit: { type: "integer", minimum: 1, maximum: 50, default: 8 },
+        filter: { type: "string", description: "Path or prefix filter." },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "context_pack",
+    description:
+      "Assemble a bounded context pack for one or more queries with citations, freshness markers and a token budget.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        queries: { type: "array", items: { type: "string" } },
+        budgetTokens: { type: "integer", minimum: 1, maximum: 20000, default: 4000 },
+        maxResults: { type: "integer", minimum: 1, maximum: 40, default: 12 },
+        filter: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "context_impact",
+    description:
+      "List direct and transitive incoming/outgoing links and Basis references for a project-relative source file.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", minLength: 1 },
+        maxDepth: { type: "integer", minimum: 1, maximum: 12, default: 12 },
+      },
+      required: ["target"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asObject(value, name) {
@@ -1575,6 +1698,155 @@ function toolGoalRemove(input) {
   return fromStore(() => removeGoal({ id }, { env: process.env }));
 }
 
+function toolEvidenceAdd(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["record"]);
+  if (!args.record || typeof args.record !== "object" || Array.isArray(args.record)) {
+    throw new RpcError(-32602, '"record" must be an object');
+  }
+  return fromStore(() => recordEvidence(args.record, { env: process.env }));
+}
+
+function toolEvidenceList(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["kind", "target", "harness", "model", "limit"]);
+  for (const key of ["kind", "target", "harness", "model"]) {
+    if (args[key] !== undefined && typeof args[key] !== "string") {
+      throw new RpcError(-32602, `"${key}" must be a string`);
+    }
+  }
+  const limit = args.limit === undefined ? 50 : args.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+    throw new RpcError(-32602, '"limit" must be an integer from 1 to 500');
+  }
+  return fromStore(() =>
+    listEvidence({
+      kind: args.kind,
+      target: args.target,
+      harness: args.harness,
+      model: args.model,
+      limit,
+      env: process.env,
+    })
+  );
+}
+
+function toolEvidenceRollup(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, []);
+  return fromStore(() => computeRollup(readEvidence(process.env)));
+}
+
+function toolEvidenceAdvice(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["minSamples", "minSuccessRate"]);
+  const minSamples = args.minSamples === undefined ? 2 : args.minSamples;
+  if (!Number.isInteger(minSamples) || minSamples < 1) {
+    throw new RpcError(-32602, '"minSamples" must be a positive integer');
+  }
+  const minSuccessRate = args.minSuccessRate === undefined ? 0.8 : args.minSuccessRate;
+  if (typeof minSuccessRate !== "number" || !Number.isFinite(minSuccessRate) || minSuccessRate < 0 || minSuccessRate > 1) {
+    throw new RpcError(-32602, '"minSuccessRate" must be between 0 and 1');
+  }
+  return fromStore(() =>
+    adviceFromLedger({ minSamples, minSuccessRate, env: process.env })
+  );
+}
+
+function toolContextIndexBuild(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["incremental"]);
+  if (args.incremental !== undefined && typeof args.incremental !== "boolean") {
+    throw new RpcError(-32602, '"incremental" must be a boolean');
+  }
+  return fromStore(() =>
+    buildIndex({ root, env: process.env, incremental: args.incremental === true })
+  );
+}
+
+function toolContextIndexStatus(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, []);
+  return fromStore(() => contextIndexStatus({ root, env: process.env }));
+}
+
+function toolContextIndexSearch(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["query", "mode", "limit", "filter"]);
+  const query = requireString(args.query, "query", 2);
+  const mode = args.mode === undefined ? "any" : args.mode;
+  if (!["any", "all"].includes(mode)) {
+    throw new RpcError(-32602, '"mode" must be one of any, all');
+  }
+  const limit = args.limit === undefined ? 8 : args.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+    throw new RpcError(-32602, '"limit" must be an integer from 1 to 50');
+  }
+  if (args.filter !== undefined && typeof args.filter !== "string") {
+    throw new RpcError(-32602, '"filter" must be a string');
+  }
+  return fromStore(() =>
+    searchIndex({
+      root,
+      env: process.env,
+      query,
+      mode,
+      limit,
+      filter: args.filter,
+    })
+  );
+}
+
+function toolContextPack(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["query", "queries", "budgetTokens", "maxResults", "filter"]);
+  const queries = [];
+  if (args.queries !== undefined) {
+    if (!Array.isArray(args.queries) || args.queries.some((query) => typeof query !== "string")) {
+      throw new RpcError(-32602, '"queries" must be an array of strings');
+    }
+    queries.push(...args.queries);
+  }
+  if (args.query !== undefined) {
+    if (typeof args.query !== "string") throw new RpcError(-32602, '"query" must be a string');
+    queries.push(args.query);
+  }
+  const cleaned = queries.map((query) => query.trim()).filter(Boolean);
+  if (!cleaned.length) throw new RpcError(-32602, "at least one non-empty query is required");
+  const budgetTokens = args.budgetTokens === undefined ? 4000 : args.budgetTokens;
+  if (!Number.isInteger(budgetTokens) || budgetTokens < 1 || budgetTokens > 20000) {
+    throw new RpcError(-32602, '"budgetTokens" must be an integer from 1 to 20000');
+  }
+  const maxResults = args.maxResults === undefined ? 12 : args.maxResults;
+  if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 40) {
+    throw new RpcError(-32602, '"maxResults" must be an integer from 1 to 40');
+  }
+  if (args.filter !== undefined && typeof args.filter !== "string") {
+    throw new RpcError(-32602, '"filter" must be a string');
+  }
+  return fromStore(() =>
+    contextPack({
+      root,
+      env: process.env,
+      queries: cleaned,
+      budgetTokens,
+      maxResults,
+      filter: args.filter,
+    })
+  );
+}
+
+function toolContextImpact(input) {
+  const args = asObject(input, "arguments");
+  rejectUnknown(args, ["target", "maxDepth"]);
+  const target = requireString(args.target, "target", 1);
+  const maxDepth = args.maxDepth === undefined ? 12 : args.maxDepth;
+  if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 12) {
+    throw new RpcError(-32602, '"maxDepth" must be an integer from 1 to 12');
+  }
+  return fromStore(() => impactQuery(target, { root, env: process.env, maxDepth }));
+}
+
 function toolStatus(input) {
   const args = asObject(input, "arguments");
   rejectUnknown(args, ["includeInstall", "includeKnowledge"]);
@@ -1611,6 +1883,15 @@ function callTool(name, input = {}) {
   if (name === "goal_update") return toolGoalUpdate(args);
   if (name === "goal_done") return toolGoalDone(args);
   if (name === "goal_remove") return toolGoalRemove(args);
+  if (name === "evidence_add") return toolEvidenceAdd(args);
+  if (name === "evidence_list") return toolEvidenceList(args);
+  if (name === "evidence_rollup") return toolEvidenceRollup(args);
+  if (name === "evidence_advice") return toolEvidenceAdvice(args);
+  if (name === "context_index_build") return toolContextIndexBuild(args);
+  if (name === "context_index_status") return toolContextIndexStatus(args);
+  if (name === "context_index_search") return toolContextIndexSearch(args);
+  if (name === "context_pack") return toolContextPack(args);
+  if (name === "context_impact") return toolContextImpact(args);
   throw new RpcError(-32601, `unknown tool: ${name}`);
 }
 
@@ -1680,7 +1961,7 @@ function handle(message) {
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
       instructions:
-        "Use factory-knowledge map to orient and search to find where a behavior lives. Use recall and remember for durable memory across sessions, context_add, context_search and context_get to keep long text out of the context window, todo_add, todo_list, todo_update and todo_remove to track and finish tasks, goal_add, goal_list, goal_update, goal_done and goal_remove to keep durable project objectives, exit tests and next steps across sessions, and status for one compact view of open goals and todos, memory, context, knowledge staleness and install health. Markdown in knowledge/ is the truth for repo knowledge.",
+        "Use factory-knowledge map to orient and search to find where a behavior lives. Use recall and remember for durable memory across sessions, context_add, context_search and context_get to keep long text out of the context window, todo_add, todo_list, todo_update and todo_remove to track and finish tasks, goal_add, goal_list, goal_update, goal_done and goal_remove to keep durable project objectives, exit tests and next steps across sessions, evidence_add, evidence_list, evidence_rollup and evidence_advice for local evidence and read-only route advice, context_index_build, context_index_status, context_index_search, context_pack and context_impact for the rebuildable local context index, and status for one compact view of open goals and todos, memory, context, knowledge staleness and install health. Markdown in knowledge/ is the truth for repo knowledge.",
     });
   }
   if (method === "ping") return reply(id, {});
@@ -1789,7 +2070,7 @@ async function runCheck() {
   must(replies[0].result?.serverInfo?.name === SERVER_NAME, "protocol: initialize failed");
   const names = (replies[1].result?.tools || []).map((t) => t.name).sort();
   must(
-    names.join(",") === "context_add,context_get,context_search,goal_add,goal_done,goal_list,goal_remove,goal_update,map,recall,remember,search,status,todo_add,todo_list,todo_remove,todo_update",
+    names.join(",") === "context_add,context_get,context_impact,context_index_build,context_index_search,context_index_status,context_pack,context_search,evidence_add,evidence_advice,evidence_list,evidence_rollup,goal_add,goal_done,goal_list,goal_remove,goal_update,map,recall,remember,search,status,todo_add,todo_list,todo_remove,todo_update",
     `protocol: tools/list returned ${names.join(",") || "0 tools"}`
   );
 
@@ -1990,12 +2271,18 @@ async function runCheck() {
   const savedContextDir = process.env.FACTORY_CONTEXT_DIR;
   const savedTodoDir = process.env.FACTORY_TODO_DIR;
   const savedGoalDir = process.env.FACTORY_GOAL_DIR;
+  const savedEvidenceDir = process.env.FACTORY_EVIDENCE_DIR;
+  const savedContextIndexDir = process.env.FACTORY_CONTEXT_INDEX_DIR;
+  const savedContextIndexDb = process.env.FACTORY_CONTEXT_INDEX_DB;
   const storeTemp = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-mcp-store-"));
   try {
     process.env.FACTORY_MEMORY_DIR = path.join(storeTemp, "memory");
     process.env.FACTORY_CONTEXT_DIR = path.join(storeTemp, "context");
     process.env.FACTORY_TODO_DIR = path.join(storeTemp, "todo");
     process.env.FACTORY_GOAL_DIR = path.join(storeTemp, "goal");
+    process.env.FACTORY_EVIDENCE_DIR = path.join(storeTemp, "evidence");
+    process.env.FACTORY_CONTEXT_INDEX_DIR = path.join(storeTemp, "context-index");
+    delete process.env.FACTORY_CONTEXT_INDEX_DB;
     const stored = callTool("remember", { text: "User wants checks before done", kind: "preference", tags: ["quality"] });
     must(/^m-/.test(stored.id) && stored.duplicate === false, "store: remember must return a new id");
     const again = callTool("remember", { text: "User wants checks before done" });
@@ -2059,6 +2346,88 @@ async function runCheck() {
     expectCode(() => callTool("goal_update", { id: "g-missing", status: "completed" }), -32602, "errors: unknown goal id");
     expectCode(() => callTool("goal_update", { id: goal.id, status: "nope" }), -32602, "errors: bad goal status");
 
+    const noteRecord = {
+      kind: "note",
+      target: "scripts/x.mjs",
+      text: "api_key=sk-abcdefghijklmnopqrstuvwxyz012345",
+      note: "captured check evidence",
+    };
+    const note = callTool("evidence_add", { record: noteRecord });
+    must(/^ev-/.test(note.id) && note.added === 1 && note.redacted > 0, "evidence: add must append and redact");
+    const noteAgain = callTool("evidence_add", { record: noteRecord });
+    must(noteAgain.added === 0 && noteAgain.skipped === 1, "evidence: duplicate capture must be idempotent");
+    const notes = callTool("evidence_list", { kind: "note", target: "scripts/x.mjs" });
+    must(
+      notes.total === 1 && notes.returned === 1 && !JSON.stringify(notes).includes("sk-abcdefghijklmnopqrstuvwxyz012345"),
+      "evidence: list must filter and keep redacted text"
+    );
+    const outcome = callTool("evidence_add", {
+      record: {
+        kind: "outcome",
+        caseId: "mcp-case",
+        signature: "route-a",
+        target: "skill:mcp",
+        harness: "mock",
+        model: "mock-model",
+        ok: true,
+        elapsedMs: 12,
+        tokens: 100,
+        cost: 0.002,
+      },
+    });
+    must(/^ev-/.test(outcome.id) && outcome.added === 1, "evidence: outcome add failed");
+    const outcomes = callTool("evidence_list", { kind: "outcome", harness: "mock", model: "mock-model", target: "skill:mcp" });
+    must(outcomes.total === 1 && outcomes.events[0].ok === true, "evidence: outcome list filter failed");
+    const rollup = callTool("evidence_rollup", {});
+    must(
+      rollup.outcomes === 1 && rollup.successRate === 1 && rollup.unknownCostSamples === 0,
+      "evidence: rollup metrics failed"
+    );
+    const adviceConfigPaths = [
+      "scripts/tiers.json",
+      "skills/triaging-requests/references/route-table.md",
+    ].map((relative) => path.join(root, relative));
+    const adviceConfigBefore = adviceConfigPaths.map((file) => fs.readFileSync(file));
+    const advice = callTool("evidence_advice", { minSamples: 1, minSuccessRate: 1 });
+    const adviceConfigAfter = adviceConfigPaths.map((file) => fs.readFileSync(file));
+    must(
+      advice.configMutation === false &&
+        adviceConfigBefore.every((buffer, index) => buffer.equals(adviceConfigAfter[index])) &&
+        advice.advice.length === 1 &&
+        advice.advice[0].status === "recommend" &&
+        advice.advice[0].recommendation.harness === "mock",
+      "evidence: route advice must not mutate routing config"
+    );
+    expectCode(() => callTool("evidence_add", { record: [] }), -32602, "errors: evidence record must be object");
+    expectCode(() => callTool("evidence_list", { limit: 0 }), -32602, "errors: bad evidence limit");
+    expectCode(() => callTool("evidence_advice", { minSuccessRate: 2 }), -32602, "errors: bad evidence threshold");
+
+    const missingIndex = callTool("context_index_status", {});
+    must(missingIndex.exists === false && missingIndex.error === "not built", "context-index: missing status failed");
+    const builtIndex = callTool("context_index_build", { incremental: false });
+    must(builtIndex.mode === "full" && builtIndex.files > 0 && builtIndex.chunks > 0, "context-index: build failed");
+    const indexStatus = callTool("context_index_status", {});
+    must(
+      indexStatus.exists === true && indexStatus.schemaOk === true && indexStatus.rootMatches === true && indexStatus.fresh === true,
+      "context-index: status after build failed"
+    );
+    const indexHits = callTool("context_index_search", { query: "evidence", limit: 2 });
+    must(indexHits.results.length > 0 && indexHits.results.length <= 2, "context-index: search failed");
+    const pack = callTool("context_pack", { queries: ["evidence", "route"], budgetTokens: 2000, maxResults: 3 });
+    must(
+      Array.isArray(pack.chunks) && pack.chunks.length <= 3 && pack.usedTokens <= 2000 && pack.chunks.every((chunk) => chunk.citation),
+      "context-index: pack failed"
+    );
+    const impact = callTool("context_impact", { target: "scripts/workspace-store.mjs", maxDepth: 1 });
+    must(
+      impact.target === "scripts/workspace-store.mjs" && impact.direct.incoming.length > 0 && impact.stale === false,
+      "context-index: impact failed"
+    );
+    expectCode(() => callTool("context_index_build", { incremental: "yes" }), -32602, "errors: non-boolean incremental");
+    expectCode(() => callTool("context_index_search", { query: "" }), -32602, "errors: empty index query");
+    expectCode(() => callTool("context_pack", {}), -32602, "errors: context pack needs a query");
+    expectCode(() => callTool("context_impact", { target: "../outside" }), -32602, "errors: index target outside root");
+
     const status = callTool("status", { includeInstall: false, includeKnowledge: false });
     must(
       status &&
@@ -2081,6 +2450,12 @@ async function runCheck() {
     else process.env.FACTORY_TODO_DIR = savedTodoDir;
     if (savedGoalDir === undefined) delete process.env.FACTORY_GOAL_DIR;
     else process.env.FACTORY_GOAL_DIR = savedGoalDir;
+    if (savedEvidenceDir === undefined) delete process.env.FACTORY_EVIDENCE_DIR;
+    else process.env.FACTORY_EVIDENCE_DIR = savedEvidenceDir;
+    if (savedContextIndexDir === undefined) delete process.env.FACTORY_CONTEXT_INDEX_DIR;
+    else process.env.FACTORY_CONTEXT_INDEX_DIR = savedContextIndexDir;
+    if (savedContextIndexDb === undefined) delete process.env.FACTORY_CONTEXT_INDEX_DB;
+    else process.env.FACTORY_CONTEXT_INDEX_DB = savedContextIndexDb;
     fs.rmSync(storeTemp, { recursive: true, force: true });
   }
 
@@ -2214,7 +2589,7 @@ async function runCheck() {
   }
 
   console.log(
-    `check-knowledge-mcp: ok - 17 tools, ${map.skills.length} skills, ${map.modules.length} modules, ${map.stale.length} stale entry(ies); temp folder used for the hash oracle`
+    `check-knowledge-mcp: ok - ${TOOLS.length} tools, ${map.skills.length} skills, ${map.modules.length} modules, ${map.stale.length} stale entry(ies); temp folder used for the hash oracle`
   );
 }
 

@@ -14,7 +14,8 @@ Entry points:
   `getContext`, `listContext`, `pruneContext`, `addTodo`, `listTodos`,
   `updateTodo`, `removeTodo`, `clearTodos`, `addGoal`, `listGoals`,
   `updateGoal`, `removeGoal`, `clearGoals`, plus `scanSecrets`,
-  `redactSecrets`, `assertNoSecret` and `withStoreLock`.
+  `redactSecrets`, `assertNoSecret`, `evidenceDir`, `contextIndexDir` and
+  `withStoreLock`.
 - `scripts/memory.mjs:1` is the CLI for memory: `remember`, `recall`, `list`,
   `update`, `forget`, `digest`, `export`, `import`, `prune`, `compact`,
   `--json`, `--check`.
@@ -39,10 +40,15 @@ Entry points:
   steps and verification text through `redactSecrets`.
 - `scripts/guard.mjs:1` uses `scanSecrets` for command checks; its page is
   `knowledge/modules/guard.md`.
-- `scripts/doctor.mjs:1` checks that the memory, context, todo and goal folders
-  are writable.
-- `scripts/status.mjs:1` reads the four stores with the install check and
-  knowledge scan to build one compact status object.
+- Evidence events are append-only JSONL at `~/.factory/evidence/events.jsonl`,
+  owned by `scripts/evidence.mjs`; the rebuildable context index SQLite cache
+  lives under `~/.factory/context-index/`, owned by `scripts/context-index.mjs`.
+  Both use `evidenceDir`/`contextIndexDir`, redaction and `withStoreLock`.
+- `scripts/doctor.mjs:1` checks that the memory, context, todo, goal and
+  evidence folders and context-index folder are writable.
+- `scripts/status.mjs:1` reads the four stores, evidence rollup and
+  context-index health for the active project, plus the install check and
+  knowledge scan, to build one compact status object.
 
 Invariants:
 
@@ -95,7 +101,9 @@ Invariants:
 - Each memory entry is capped at 4000 characters. Each context entry is capped
   at 5 MB. The whole context file is stored; output to the model is bounded.
 - `FACTORY_HOME`, `FACTORY_MEMORY_DIR`, `FACTORY_CONTEXT_DIR`,
-  `FACTORY_TODO_DIR` and `FACTORY_GOAL_DIR` override the default paths.
+  `FACTORY_TODO_DIR`, `FACTORY_GOAL_DIR`, `FACTORY_EVIDENCE_DIR`,
+  `FACTORY_CONTEXT_INDEX_DIR` and `FACTORY_CONTEXT_INDEX_DB` override the
+  default paths.
 - Memory writes refuse secret-looking text through `assertNoSecret`; context
   storage redacts matches through `redactSecrets` before saving, and handoff
   redacts its summary, next steps and verification text. `scanSecrets` covers
@@ -114,8 +122,9 @@ Invariants:
   stale locks older than `FACTORY_LOCK_STALE_MS` (default 30000) and fail after
   `FACTORY_LOCK_TIMEOUT_MS` (default 5000) instead of losing another writer's
   update.
-- The store never writes into the repository. It writes only under the memory,
-  context, todo and goal folders.
+- The store never writes into the repository. It writes only under the derived
+  factory-home folders; context-index SQLite is a derived cache, never a source
+  of truth.
 
 Guard: `node scripts/memory.mjs --check && node scripts/context.mjs --check &&
 node scripts/todo.mjs --check && node scripts/goal.mjs --check &&
@@ -126,8 +135,9 @@ writability.
 
 Gotchas:
 
-- Reinstall keeps `memory/`, `context/`, `todo/` and `goal/`; it replaces only
-  `scripts/`, `skills/` and `knowledge/`.
+- Reinstall keeps `memory/`, `context/`, `todo/`, `goal/`, `evidence/` and
+  `context-index/`; it replaces only `scripts/`, `skills/`, `knowledge/`,
+  `evals/` and `docs/`.
 - Never store secrets. Memory, context, todos and goals are plain local files;
   the store refuses or redacts matches, but the redaction is a heuristic, not a
 trust boundary.
@@ -142,4 +152,4 @@ trust boundary.
 - Session priming shows at most 20 open goals and 20 open todos and hides
   completed ones; use `goal_list`/`todo_list` or the CLIs for the rest.
 
-Basis: scripts/workspace-store.mjs@f4190209520c, scripts/memory.mjs@19a1c3132146, scripts/context.mjs@0b4a33460c3d, scripts/todo.mjs@b90ed3953035, scripts/goal.mjs@11ee62875dfb, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/handoff.mjs@534a2099905f, scripts/guard.mjs@55a801ec675f, scripts/doctor.mjs@8f1f14354a2f, scripts/status.mjs@42685a7d70df
+Basis: scripts/workspace-store.mjs@574328e3a585, scripts/memory.mjs@19a1c3132146, scripts/context.mjs@0b4a33460c3d, scripts/todo.mjs@b90ed3953035, scripts/goal.mjs@11ee62875dfb, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/handoff.mjs@534a2099905f, scripts/guard.mjs@3426a727ebfe, scripts/doctor.mjs@189dee9b6650, scripts/status.mjs@54f274cbc2f9

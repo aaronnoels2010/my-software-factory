@@ -6,7 +6,7 @@ before a command runs. Exit 0 allows; exit 2 blocks.
 
 Entry points:
 
-- `scripts/guard.mjs:1` exports `parseProtected`, `readLevel`,
+- `scripts/guard.mjs:1` exports `parseProtected`, `readLevel`, `globToRegExp`,
   `matchProtected`, `checkPath`, `checkCommand`, `checkHook`, `checkStaged`
   and `checkGuard`; runs a command/file check from the CLI with `--project
   DIR`, `--level L0|L1|L2`, `--json`, `-- <command...>`, `--path FILE`,
@@ -68,4 +68,4 @@ Gotchas:
   `scripts/workspace-store.mjs`; redact the command or reference a secret
   location instead of passing the value.
 
-Basis: scripts/guard.mjs@55a801ec675f, scripts/workspace-store.mjs@f4190209520c, scripts/install.mjs@4d966536de5c, scripts/doctor.mjs@8f1f14354a2f, scripts/adopt-repo.mjs@6a986bbdebbf
+Basis: scripts/guard.mjs@3426a727ebfe, scripts/workspace-store.mjs@574328e3a585, scripts/install.mjs@33d06770de61, scripts/doctor.mjs@189dee9b6650, scripts/adopt-repo.mjs@6a986bbdebbf

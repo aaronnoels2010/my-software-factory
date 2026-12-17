@@ -20,6 +20,20 @@ jobs:
         run: node scripts/agents.mjs verify
       - name: Installer fixtures
         run: node scripts/install.mjs --check
+      - name: Outcome evaluator fixtures
+        run: node scripts/skill-eval.mjs --check --suite outcome
+      - name: Improvement engine fixtures
+        run: node scripts/improve-factory.mjs --check
+      - name: Evidence ledger fixtures
+        run: node scripts/evidence.mjs --check
+      - name: Context index fixtures
+        run: node scripts/context-index.mjs --check
+      - name: Status fixtures
+        run: node scripts/status.mjs --check
+      - name: Doctor fixtures
+        run: node scripts/doctor.mjs --check
+      - name: Routing eval fixtures
+        run: node scripts/skill-eval.mjs --check --suite routing
       - name: Knowledge server check
         run: node scripts/knowledge-mcp.mjs --check
       - name: Repo-map check

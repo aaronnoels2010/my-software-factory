@@ -10,7 +10,7 @@ https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices
 
 ```text
 knowledge/     workspace memory, see the section below
-scripts/       check-skills.mjs, check-report.mjs, report-schema.json, skill-eval.mjs, agents.mjs, tiers.json, install.mjs, doctor.mjs, memory-prime.mjs, status.mjs, harness-smoke.mjs, handoff.mjs, adopt-repo.mjs, guard.mjs, run-record.mjs, link-skills.sh, knowledge-mcp.mjs, workspace-store.mjs, memory.mjs, context.mjs, todo.mjs, goal.mjs, repo-map-scan.mjs
+scripts/       check-skills.mjs, check-report.mjs, report-schema.json, skill-eval.mjs, improve-factory.mjs, evidence.mjs, context-index.mjs, agents.mjs, tiers.json, install.mjs, doctor.mjs, memory-prime.mjs, status.mjs, harness-smoke.mjs, handoff.mjs, adopt-repo.mjs, guard.mjs, run-record.mjs, link-skills.sh, knowledge-mcp.mjs, workspace-store.mjs, memory.mjs, context.mjs, todo.mjs, goal.mjs, repo-map-scan.mjs
 skills/        one folder per skill
 ```
 
@@ -54,6 +54,7 @@ skills/        one folder per skill
 | [auditing-code](auditing-code/SKILL.md) | Audit a repository for risk |
 | [landing-changes](landing-changes/SKILL.md) | Turn parallel slices into one branch |
 | [orchestrating-factory](orchestrating-factory/SKILL.md) | Run a brief through slices unattended |
+| [improving-factory](improving-factory/SKILL.md) | Turn repeated measured failures into isolated, reviewed candidates |
 | [maintaining-workspace-knowledge](maintaining-workspace-knowledge/SKILL.md) | Keep workspace knowledge current |
 | [authoring-skills](authoring-skills/SKILL.md) | Turn a proven procedure into a skill |
 | [installing-knowledge-mcp](installing-knowledge-mcp/SKILL.md) | Install and check the knowledge MCP server |
@@ -180,7 +181,10 @@ Store reasons, invariants and entry points. Compute edges; never store a caller
 list, because a stored list is stale after the next merge.
 
 Every page ends with `Basis: path@hash`. On a match the page is current. On a
-mismatch, read the code and correct the page.
+mismatch, read the code and correct the page. For larger corpora, the
+rebuildable local SQLite/FTS5 context index (`scripts/context-index.mjs`)
+provides cited search, context packs and impact queries without replacing
+`knowledge/` as the canonical workspace memory.
 
 ## How harnesses find them
 

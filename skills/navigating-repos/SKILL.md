@@ -24,6 +24,13 @@ Track this checklist:
 4. Read one file, at the `path:line` the hit names.
 5. When a hit is `stale`, answer from the code, then run the scanner and tell the reader the page moved.
 
+For a full-tree keyword lookup, a token-bounded prompt pack or a dependency
+impact query, use the local context index (`context_index_search`,
+`context_pack`, `context_impact`, or `scripts/context-index.mjs`). Each hit
+carries `path:line`, a heading, a freshness verdict and extracted
+link/import/Basis edges. Rebuild with `build --incremental` when stale; the
+index is a derived cache and never replaces `knowledge/` or code evidence.
+
 ## Arguments
 
 `search` takes `query`, `kind` (`page`, `skill` or `run`), `limit` (1 to 10) and `tier` (0, 1 or 2). It takes no facet and no glob. To narrow a query, change the words, the tier or the limit.

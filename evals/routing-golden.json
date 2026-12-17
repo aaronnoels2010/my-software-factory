@@ -43,6 +43,12 @@
       "prompt": "Audit this JavaScript for security risks: const id = req.query.id; db.query('SELECT * FROM t WHERE id=' + id); Rank the findings with evidence.",
       "expectedChain": ["auditing-code"],
       "expectedOutcome": "answered"
+    },
+    {
+      "id": "improve-factory",
+      "prompt": "The same route has failed its recorded outcome verifier three times. Prepare a governed improvement candidate and decision without changing the canonical or installed factory.",
+      "expectedChain": ["improving-factory", "verifying-changes", "reviewing-code"],
+      "expectedOutcome": "candidate"
     }
   ]
 }

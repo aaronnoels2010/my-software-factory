@@ -57,6 +57,8 @@ A page copies no code. It cites `path:line` and states what the code cannot say 
 
 A generated base is read-only. When a tool builds the pages from data files, write the data file and run the rebuild; an edit to the generated page is lost on the next run. A page or entry marked as human origin is never rewritten by an agent.
 
+For cited lookup across the whole working tree, use the rebuildable local context index (`scripts/context-index.mjs` or `context_index_search`, `context_pack`, `context_impact`). It indexes Markdown, scripts, evals and CI files into SQLite/FTS5 with source hashes, expands a query into a token-bounded cited pack and reports link/import/Basis impact. Treat it as a derived cache: `knowledge/` Markdown and the code remain truth, and stale results flag their sources.
+
 Flows are written on the second ask, never on the first. First ask goes to `questions.md`. Pay for the page once, when a second person needs it.
 
 A page unread across 10 runs is deleted, not archived.

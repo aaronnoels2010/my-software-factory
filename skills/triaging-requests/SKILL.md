@@ -42,7 +42,11 @@ Track this checklist:
 - For a deliverable with an exit test, record or update one goal (`goal_add` or `goal_update`, or `goal.mjs add`, `update`, `block`, `done`) with its objective, exit test and next step. Keep it current and complete it only after the exit test passes.
 - For work with two or more steps, add a todo per step (`todo_add` or `todo.mjs add`) and move it with `todo_update` or `todo.mjs start`, `done` and `block`. List open goals and todos at the start and leave none `pending` or `in_progress` in the final reply.
 - A missing capability goes into `knowledge/gaps.md` as one line. When it stops the deliverable, write a candidate skill at `runs/<id>/skills/<name>/`, use it, and let [authoring-skills](../authoring-skills/SKILL.md) promote it after it is proven.
-- A composed route used twice becomes a row. A row that fails its own check twice is a wrong row: fix the row, not the request.
+- A composed route used twice is candidate evidence for a route-table row; a
+  row that fails its check twice is candidate evidence to fix the row. Open an
+  isolated candidate through [improving-factory](../improving-factory/SKILL.md)
+  and its gates; do not edit the canonical route table directly without the
+  separate authorized application step.
 
 ## Output
 

@@ -46,6 +46,12 @@ export function todoDir(env = process.env) {
 export function goalDir(env = process.env) {
   return env.FACTORY_GOAL_DIR ? path.resolve(env.FACTORY_GOAL_DIR) : path.join(factoryHome(env), "goal");
 }
+export function evidenceDir(env = process.env) {
+  return env.FACTORY_EVIDENCE_DIR ? path.resolve(env.FACTORY_EVIDENCE_DIR) : path.join(factoryHome(env), "evidence");
+}
+export function contextIndexDir(env = process.env) {
+  return env.FACTORY_CONTEXT_INDEX_DIR ? path.resolve(env.FACTORY_CONTEXT_INDEX_DIR) : path.join(factoryHome(env), "context-index");
+}
 
 function tokenize(text) {
   return [...new Set(String(text).toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2 && !STOP_WORDS.has(t)))];

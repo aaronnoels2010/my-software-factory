@@ -25,6 +25,11 @@ Track this checklist:
 5. Follow the flow only as far as the page is silent. Read the whole function you land in, not a slice of it.
 6. Cite. Every claim carries `path:line`.
 7. Append one line per fact to `knowledge/journal.md`. One fact, one line, with its `path:line`. Never edit a page during a run; the curator folds the journal later.
+8. For a broad lookup, cited prompt pack or dependency impact, use the local
+   context index (`context_index_search`, `context_pack`, `context_impact` or
+   `scripts/context-index.mjs`). It cites `path:line` with freshness hashes and
+   reports extracted link/import/Basis edges; rebuild it when stale and treat
+   it as a cache, not proof.
 
 Findings only. Make no edits to code and no proposals here. Planning happens after, in another skill.
 

@@ -41,6 +41,7 @@ becomes a row.
 | merge the slices, open the PR, revert this | [landing-changes](../../landing-changes/SKILL.md) | T2 | one branch, commits, PR text |
 | remember this repo, keep this knowledge | [maintaining-workspace-knowledge](../../maintaining-workspace-knowledge/SKILL.md) | T1 | updated `knowledge/` pages |
 | make a skill for this, this keeps happening | [authoring-skills](../../authoring-skills/SKILL.md) | T2 | skill folder + passing check |
+| improve the factory, repeated route failure, measured skill or threshold change | [improving-factory](../../improving-factory/SKILL.md) -> [verifying-changes](../../verifying-changes/SKILL.md) -> [reviewing-code](../../reviewing-code/SKILL.md) | T2 implement; T3 review | isolated candidate, baseline/candidate delta, regression evidence, review verdict and rollback path; apply and adoption need separate explicit authorization |
 
 ## Tiers
 

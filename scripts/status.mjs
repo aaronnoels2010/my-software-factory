@@ -11,6 +11,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readMemoryRaw, memoryDir, contextDir, listContext, listGoals, listTodos, remember, addContext, addTodo, addGoal } from "./workspace-store.mjs";
 import { runDoctor, scanKnowledge } from "./doctor.mjs";
+import { ledgerStatus, readEvidence, computeRollup, recordEvidence } from "./evidence.mjs";
+import { buildIndex, contextIndexStatus } from "./context-index.mjs";
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -49,6 +51,14 @@ export function buildStatus(opts = {}) {
   }
   const recentContext = listContext({ env, limit: 5 }).entries;
   const context = { total: contextTotal, recent: recentContext };
+  const evidence = ledgerStatus(env);
+  if (evidence.present && evidence.valid) {
+    const rollup = computeRollup(readEvidence(env));
+    evidence.successRate = rollup.successRate;
+    evidence.unknownCostSamples = rollup.unknownCostSamples;
+    evidence.unknownTokenSamples = rollup.unknownTokenSamples;
+  }
+  const contextIndex = contextIndexStatus({ root: project, env });
 
   let knowledge = { skipped: true };
   if (opts.includeKnowledge !== false) {
@@ -76,6 +86,8 @@ export function buildStatus(opts = {}) {
     todos,
     memory,
     context,
+    evidence,
+    contextIndex,
     knowledge,
     install,
   };
@@ -110,6 +122,17 @@ export function formatStatus(status) {
   for (const entry of status.context.recent) {
     lines.push(`  - [${entry.id}] ${entry.label || "(no label)"} (${entry.bytes} bytes, ${entry.createdAt || "unknown date"})`);
   }
+  const evidence = status.evidence;
+  if (!evidence.present) lines.push(`Evidence: none recorded at ${evidence.path}`);
+  else if (!evidence.valid) lines.push(`Evidence: INVALID (${evidence.error}) at ${evidence.path}`);
+  else {
+    const success = evidence.successRate === null || evidence.successRate === undefined ? "unknown" : `${Math.round(evidence.successRate * 100)}%`;
+    lines.push(`Evidence: ${evidence.total} records, ${evidence.outcomes} outcomes, success ${success}; unknown cost ${evidence.unknownCostSamples ?? 0}`);
+  }
+  const index = status.contextIndex;
+  if (!index.exists) lines.push(`Context index: not built at ${index.dbPath}`);
+  else if (index.error) lines.push(`Context index: ${index.error} at ${index.dbPath}`);
+  else lines.push(`Context index: ${index.fresh ? "fresh" : `stale (${index.staleCount} file(s))`}, ${index.files} files, ${index.chunks} chunks; built ${index.builtAt || "unknown"}`);
   if (status.knowledge.skipped) lines.push("Knowledge: skipped");
   else {
     const k = status.knowledge;
@@ -142,6 +165,7 @@ function runCheck() {
     const other = path.join(temp, "other");
     const root = path.join(temp, "root");
     fs.mkdirSync(project, { recursive: true });
+    fs.writeFileSync(path.join(project, "README.md"), "# Project\n\nProject context for status.\n");
     fs.mkdirSync(other, { recursive: true });
     fs.mkdirSync(path.join(root, "knowledge"), { recursive: true });
     fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
@@ -154,13 +178,18 @@ function runCheck() {
       FACTORY_CONTEXT_DIR: path.join(temp, "context"),
       FACTORY_TODO_DIR: path.join(temp, "todo"),
       FACTORY_GOAL_DIR: path.join(temp, "goal"),
+      FACTORY_EVIDENCE_DIR: path.join(temp, "evidence"),
+      FACTORY_CONTEXT_INDEX_DIR: path.join(temp, "context-index"),
     };
+    delete env.FACTORY_CONTEXT_INDEX_DB;
     remember({ text: "Status preference", kind: "preference", scope: "global" }, { env });
     remember({ text: "Project fact", kind: "fact", scope: "project", project }, { env });
     const context = addContext("first line\nsecond line\n", { label: "smoke", env });
     const todo = addTodo({ title: "Status todo", note: "finish it" }, { env, project });
     addTodo({ title: "Other project todo" }, { env, project: other });
     const goal = addGoal({ objective: "Status goal", exitTest: "status --check passes", nextStep: "Print the dashboard" }, { env, project });
+    recordEvidence({ kind: "outcome", caseId: "status-case", harness: "mock", model: "mock-model", ok: true, cost: 0.01 }, { env });
+    const builtIndex = buildIndex({ root: project, env, incremental: false });
 
     const status = buildStatus({ env, project, root, includeInstall: false });
     must(status.goals.length === 1 && status.goals[0].id === goal.id, `goals: got ${status.goals.length}`);
@@ -168,13 +197,15 @@ function runCheck() {
     must(status.memory.total === 2 && status.memory.global === 1 && status.memory.project === 1, `memory: ${JSON.stringify(status.memory)}`);
     must(status.memory.digestPresent === true, "memory: digest must exist after remember");
     must(status.context.total === 1 && status.context.recent[0]?.id === context.id, `context: ${JSON.stringify(status.context)}`);
+    must(status.evidence.present && status.evidence.total === 1 && status.evidence.outcomes === 1 && status.evidence.successRate === 1, `evidence: ${JSON.stringify(status.evidence)}`);
+    must(status.contextIndex.exists && status.contextIndex.fresh && status.contextIndex.files === builtIndex.files && status.contextIndex.chunks === builtIndex.chunks, `context index: ${JSON.stringify(status.contextIndex)}`);
     must(status.knowledge.stale.length === 1 && status.knowledge.checked === 1, `knowledge: ${JSON.stringify(status.knowledge)}`);
     must(status.install === null, "install: must be skipped when includeInstall is false");
 
     const skipped = buildStatus({ env, project, root, includeInstall: false, includeKnowledge: false });
     must(skipped.knowledge.skipped === true, "knowledge: must be skippable");
     const text = formatStatus(status);
-    must(text.includes("Factory status -") && text.includes("Goals (1 open)") && text.includes("Status goal") && text.includes("Todos (1 open)") && text.includes("Context: 1 entries"), `format: ${text}`);
+    must(text.includes("Factory status -") && text.includes("Goals (1 open)") && text.includes("Status goal") && text.includes("Todos (1 open)") && text.includes("Context: 1 entries") && text.includes("Evidence: 1 records, 1 outcomes") && text.includes("Context index: fresh"), `format: ${text}`);
 
     const cliJson = spawnSync(
       process.execPath,
@@ -188,7 +219,7 @@ function runCheck() {
       // reported below
     }
     must(
-      cliJson.status === 0 && parsed && parsed.goals.length === 1 && parsed.todos.length === 1 && parsed.knowledge.skipped === true && parsed.install === null,
+      cliJson.status === 0 && parsed && parsed.goals.length === 1 && parsed.todos.length === 1 && parsed.contextIndex?.fresh === true && parsed.contextIndex.files === builtIndex.files && parsed.knowledge.skipped === true && parsed.install === null,
       `cli --json failed: ${cliJson.status} ${cliJson.stdout} ${cliJson.stderr}`
     );
     const cliText = spawnSync(
@@ -206,7 +237,7 @@ function runCheck() {
     for (const problem of problems) console.error("status --check: FAIL " + problem);
     return 1;
   }
-  console.log("status --check: ok - goal, todo, memory, context, knowledge and install fixtures pass");
+  console.log("status --check: ok - goal, todo, memory, context, evidence, context-index, knowledge and install fixtures pass");
   return 0;
 }
 

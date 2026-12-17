@@ -33,7 +33,7 @@ const VALID_REPLY = [
 ].join("\n");
 
 export const HARNESSES = [
-  { name: "claude", bin: "claude", versionArgs: ["--version"], args: (prompt) => ["-p", prompt] },
+  { name: "claude", bin: "claude", versionArgs: ["--version"], args: (prompt, opts = {}) => [...(opts.extraArgs || []), "-p", prompt] },
   { name: "opencode", bin: "opencode", versionArgs: ["--version"], args: (prompt) => ["run", prompt] },
   { name: "copilot", bin: "copilot", versionArgs: ["--version"], args: (prompt) => ["-p", prompt, "--allow-all"] },
 ];
@@ -95,12 +95,13 @@ export function runPrompt(def, prompt, opts = {}) {
   const project = opts.cwd || fs.mkdtempSync(path.join(os.tmpdir(), `factory-smoke-${def.name}-`));
   const started = Date.now();
   try {
-    const run = spawnSync(def.bin, def.args(prompt), {
+    const run = spawnSync(def.bin, def.args(prompt, opts), {
       cwd: project,
       encoding: "utf8",
       timeout: (opts.timeout || 180) * 1000,
       maxBuffer: 8 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
+      env: opts.env ? { ...process.env, ...opts.env } : process.env,
     });
     const stdout = (run.stdout || "").trim();
     const stderr = (run.stderr || "").trim();
@@ -245,8 +246,9 @@ export function probeMcp() {
     const init = byId.get(1) && byId.get(1).result;
     if (!init || !init.serverInfo || init.serverInfo.name !== "factory-knowledge") problems.push("initialize did not return factory-knowledge");
     const names = ((byId.get(2) && byId.get(2).result && byId.get(2).result.tools) || []).map((tool) => tool.name).sort();
-    for (const required of ["map", "search", "status", "remember", "recall", "context_add", "context_search", "context_get", "todo_add", "todo_list", "todo_update", "todo_remove", "goal_add", "goal_list", "goal_update", "goal_done", "goal_remove"]) {
-      if (!names.includes(required)) problems.push(`missing tool: ${required}`);
+    const required = ["map", "search", "status", "remember", "recall", "context_add", "context_search", "context_get", "todo_add", "todo_list", "todo_update", "todo_remove", "goal_add", "goal_list", "goal_update", "goal_done", "goal_remove", "evidence_add", "evidence_list", "evidence_rollup", "evidence_advice", "context_index_build", "context_index_status", "context_index_search", "context_pack", "context_impact"];
+    for (const tool of required) {
+      if (!names.includes(tool)) problems.push(`missing tool: ${tool}`);
     }
     const statusReply = byId.get(3) && byId.get(3).result;
     if (!statusReply || statusReply.isError) problems.push("status tool call failed");
@@ -411,7 +413,7 @@ function runCheck() {
     const priming = probePriming();
     must(priming.ok, `priming probe failed: ${priming.problems.join("; ")}`);
     const mcp = probeMcp();
-    must(mcp.ok && mcp.tools >= 17, `mcp probe failed: ${mcp.problems.join("; ")}`);
+    must(mcp.ok && mcp.tools >= 26, `mcp probe failed: ${mcp.problems.join("; ")}`);
     const list = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--list"], { encoding: "utf8", timeout: 30000 });
     must(list.status === 0 && list.stdout.includes("claude") && list.stdout.includes("opencode") && list.stdout.includes("copilot"), `--list failed: ${list.stdout} ${list.stderr}`);
     const dry = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--dry-run", "--harness", "claude"], { encoding: "utf8", timeout: 30000 });

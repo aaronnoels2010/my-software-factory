@@ -21,7 +21,7 @@ Invariants:
 - The priming probe seeds temporary memory, goal and todo stores and checks
   that `memory-prime.mjs` emits the digest, open goal and open todo.
 - The MCP probe sends JSON-RPC initialize, tools/list and a `status` call over
-  stdio and expects all 17 tools.
+  stdio and expects all 26 tools, including evidence and context-index tools.
 - Reports land under `runs/`; `--no-save` skips the file.
 
 Guard: `node scripts/harness-smoke.mjs --check` uses mock harness scripts to
@@ -38,4 +38,4 @@ Gotchas:
   fields and look like duplicate fields. Copilot CLI runs with `--allow-all` so
   its noninteractive smoke can read the factory outside the temp project.
 
-Basis: scripts/harness-smoke.mjs@c5dcc1dbcde3, scripts/check-report.mjs@8e6866e89852, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/knowledge-mcp.mjs@b26861f4455b, scripts/status.mjs@42685a7d70df
+Basis: scripts/harness-smoke.mjs@00c95ef86b09, scripts/check-report.mjs@8e6866e89852, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/knowledge-mcp.mjs@8b9ee39ab567, scripts/status.mjs@54f274cbc2f9

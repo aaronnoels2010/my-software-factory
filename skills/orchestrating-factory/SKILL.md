@@ -164,12 +164,20 @@ ends `candidate`, never `done`. See `knowledge/delegation.md`.
 The route table stops the factory from inventing a new approach for each
 request. After the job:
 
-- A composed chain that worked: add it as a row in the
-  [route table](../triaging-requests/references/route-table.md) the second time it is used.
-- A row that failed its check twice: fix the row.
+- A composed chain that worked: when it changes the canonical factory, open
+  a candidate per [improving-factory](../improving-factory/SKILL.md) and add it
+  as a row in the [route table](../triaging-requests/references/route-table.md)
+  only after an authorized application step. A row that failed its check twice
+  is fixed the same way: open an isolated candidate when the route table is the
+  target. For any measured, repeatable improvement, do not experiment in the
+  canonical tree or promote a candidate from one passing run.
 - A missing capability: one line in `knowledge/gaps.md`.
 - A fact about the repo that the next session needs: one line in
   `knowledge/journal.md`.
+- Measured outcome evidence: import results with `scripts/evidence.mjs` and
+  cite `rollup` or `advice`; unknown cost/tokens stay `null`, and advice never
+  changes routes or config. Use `scripts/context-index.mjs` for cited lookup,
+  packs and impact queries when the repo is too large to read by hand.
 
 ## Report
 
@@ -210,3 +218,4 @@ than `none`.
 - [maintaining-workspace-knowledge](../maintaining-workspace-knowledge/SKILL.md) keeps the pages the next session reads.
 - [handing-off-work](../handing-off-work/SKILL.md) writes the handoff when the session ends or pauses.
 - [authoring-skills](../authoring-skills/SKILL.md) turns a repeated gap into a skill.
+- [improving-factory](../improving-factory/SKILL.md) turns repeated measured failures into isolated, reviewed candidates.

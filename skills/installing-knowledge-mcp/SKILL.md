@@ -1,6 +1,6 @@
 ---
 name: installing-knowledge-mcp
-description: Installs and uses the factory knowledge MCP server, with one global config per client, the map, search, status, memory, context, todo and goal calls, the self check and the failure cases. Use when a new harness, computer or session needs the server, or when its tools are missing.
+description: Installs and uses the factory knowledge MCP server, with one global config per client, the map, search, status, memory, context, todo, goal, evidence and context-index calls, the self check and the failure cases. Use when a new harness, computer or session needs the server, or when its tools are missing.
 ---
 
 # Installing the knowledge MCP
@@ -9,9 +9,12 @@ The server is one Node 24 file, `scripts/knowledge-mcp.mjs`. It answers `map`
 and `search` over `knowledge/`, `skills/` and `runs/` in the current repo, and
 `status`, `remember`, `recall`, `context_add`, `context_search`, `context_get`,
 `todo_add`, `todo_list`, `todo_update`, `todo_remove`, `goal_add`, `goal_list`,
-`goal_update`, `goal_done` and `goal_remove` against the local stores. Markdown
-stays the truth for repo knowledge. Memory, context, todos and goals stay
-under `~/.factory/`.
+`goal_update`, `goal_done`, `goal_remove`, `evidence_add`, `evidence_list`,
+`evidence_rollup`, `evidence_advice`, `context_index_build`,
+`context_index_status`, `context_index_search`, `context_pack` and
+`context_impact` against the local stores. Markdown stays the truth for repo
+knowledge. Memory, context, todos, goals and evidence stay under `~/.factory/`;
+the context index is a rebuildable local cache there.
 
 Track this checklist:
 
@@ -37,9 +40,9 @@ Resolve `<factory>` first: `FACTORY_ROOT`, then `~/.factory` (`%USERPROFILE%\.fa
 The check exits non-zero on a protocol, search, hash, alias or store failure. Read the
 first `FAIL` line. Install Node 24 only when `node --version` is below 24.
 `doctor.mjs` checks the canonical copy, harness skill folders, instruction
-blocks, MCP config entries, memory priming hooks, knowledge hashes and store
-writability; use `--json` for structured output and `--fix` to re-apply the
-install after config drift.
+blocks, MCP config entries, memory priming hooks, knowledge hashes, the
+evidence ledger, context index and store writability; use `--json` for
+structured output and `--fix` to re-apply the install after config drift.
 
 `node <clone>/scripts/install.mjs` registers the server for every detected
 harness and writes the same config this skill describes.
@@ -129,10 +132,21 @@ this entry directly. For another client, use its own add command or config file 
   `context_search` and `context_get` keep long text out of the context window;
   `todo_add`, `todo_list`, `todo_update` and `todo_remove` track open work for
   the project folder; `goal_add`, `goal_list`, `goal_update`, `goal_done` and
-  `goal_remove` keep durable project objectives, exit tests and next steps.
+  `goal_remove` keep durable project objectives, exit tests and next steps;
+  `evidence_add`, `evidence_list`, `evidence_rollup` and `evidence_advice`
+  capture outcome evidence and produce cost-aware route advice without
+  changing config.
+- `context_index_build`, `context_index_status`, `context_index_search`,
+  `context_pack` and `context_impact` manage a rebuildable local SQLite/FTS5
+  index with cited search results, token-bounded prompt packs and extracted
+  link/import/Basis impact queries. Stale results flag their source; rebuild
+  with `node <factory>/scripts/context-index.mjs build --incremental`. The
+  index is a cache, never canonical knowledge.
   When the MCP tools are missing, use the shell fallbacks
   `node <factory>/scripts/memory.mjs`, `node <factory>/scripts/context.mjs`,
-  `node <factory>/scripts/todo.mjs`, `node <factory>/scripts/goal.mjs` and
+  `node <factory>/scripts/todo.mjs`, `node <factory>/scripts/goal.mjs`,
+  `node <factory>/scripts/evidence.mjs`,
+  `node <factory>/scripts/context-index.mjs` and
   `node <factory>/scripts/status.mjs`.
 - The CLI also manages the stores: `memory.mjs update <id>`, `forget <id>`,
   `digest`, `export`, `import --file`, `prune --older-than 30d`, `prune
@@ -175,8 +189,8 @@ results alone do not indicate a failure.
 
 ## Rules
 
-- One script copy serves every project. The project supplies the folder.
-- Markdown is the truth for repo knowledge; memory, context, todos and goals are local files.
+- One script copy serves every project. Project paths scope repo-reading tools.
+- Markdown is the truth for repo knowledge; memory, context, todos, goals and evidence are local files, and the context index is a derived cache.
 - Never edit the server to fit one repo. Change the page or the config.
 
 ## Related

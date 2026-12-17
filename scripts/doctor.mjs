@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { memoryDir, contextDir, todoDir, goalDir } from "./workspace-store.mjs";
+import { memoryDir, contextDir, todoDir, goalDir, evidenceDir, contextIndexDir } from "./workspace-store.mjs";
+import { ledgerStatus } from "./evidence.mjs";
 import { runInstall } from "./install.mjs";
 
 const BOOTSTRAP_START = "<!-- factory:start -->";
@@ -190,6 +191,8 @@ export function runDoctor(opts = {}) {
     ["context", contextDir(env)],
     ["todo", todoDir(env)],
     ["goal", goalDir(env)],
+    ["evidence", evidenceDir(env)],
+    ["context-index", contextIndexDir(env)],
   ].map(([label, dir]) => {
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -203,6 +206,11 @@ export function runDoctor(opts = {}) {
   });
   const badStores = storeResults.filter((s) => !s.ok);
   add("stores", badStores.length === 0 ? "ok" : "fail", badStores.length ? badStores.map((s) => s.detail).join("; ") : storeResults.map((s) => s.detail).join(", "));
+
+  const ledger = ledgerStatus(env);
+  if (!ledger.present) add("evidence-ledger", "ok", "no records yet");
+  else if (!ledger.valid) add("evidence-ledger", "fail", `${ledger.path}: ${ledger.error}`);
+  else add("evidence-ledger", "ok", `${ledger.total} records, ${ledger.outcomes} outcomes`);
 
   const failed = checks.filter((c) => c.status === "fail");
   const warned = checks.filter((c) => c.status === "warn");
@@ -235,10 +243,7 @@ function runCheck() {
     fs.writeFileSync(path.join(home, ".claude", "CLAUDE.md"), "# User rules\n");
     runInstall({ home, noCli: true, skipVerify: true });
     const cleanEnv = { ...process.env, FACTORY_MEMORY_DIR: undefined, FACTORY_CONTEXT_DIR: undefined, FACTORY_TODO_DIR: undefined, FACTORY_GOAL_DIR: undefined };
-    delete cleanEnv.FACTORY_MEMORY_DIR;
-    delete cleanEnv.FACTORY_CONTEXT_DIR;
-    delete cleanEnv.FACTORY_TODO_DIR;
-    delete cleanEnv.FACTORY_GOAL_DIR;
+    for (const key of ["FACTORY_MEMORY_DIR", "FACTORY_CONTEXT_DIR", "FACTORY_TODO_DIR", "FACTORY_GOAL_DIR", "FACTORY_EVIDENCE_DIR", "FACTORY_CONTEXT_INDEX_DIR", "FACTORY_CONTEXT_INDEX_DB"]) delete cleanEnv[key];
     const base = runDoctor({ home, env: cleanEnv });
     check("doctor passes on a fresh install", base.ok === true && base.failed.length === 0, JSON.stringify(base.checks));
 
@@ -268,6 +273,13 @@ function runCheck() {
     check("doctor reports a missing skill placement", badPlacement.failed.includes("placements"), JSON.stringify(badPlacement.failed));
     fs.cpSync(backup, placement.to, { recursive: true });
 
+    const ledgerFile = path.join(home, ".factory", "evidence", "events.jsonl");
+    fs.mkdirSync(path.dirname(ledgerFile), { recursive: true });
+    fs.writeFileSync(ledgerFile, "{not json\n");
+    const badLedger = runDoctor({ home, env: cleanEnv });
+    check("doctor reports a corrupt evidence ledger", badLedger.failed.includes("evidence-ledger"), JSON.stringify(badLedger.failed));
+    fs.rmSync(ledgerFile, { force: true });
+
     const staleFile = path.join(home, ".factory", "knowledge", "doctor-stale-test.md");
     fs.writeFileSync(staleFile, "scripts/context.mjs@000000000000\n");
     const badStale = runDoctor({ home, env: cleanEnv });
@@ -294,7 +306,7 @@ function runCheck() {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-  if (!problems.length) console.log("doctor --check: ok - clean install, instruction, MCP, placement, priming, guard, stale-hash and fix fixtures pass");
+  if (!problems.length) console.log("doctor --check: ok - clean install, instruction, MCP, placement, priming, guard, stale-hash, evidence-ledger and fix fixtures pass");
   return problems.length ? 1 : 0;
 }
 

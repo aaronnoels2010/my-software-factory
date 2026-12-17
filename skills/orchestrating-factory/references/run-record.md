@@ -39,6 +39,11 @@ Status: `pending`, `running`, `done`, `failed`, `blocked`.
 A `done` row has evidence: `<command> -> exit <n>`.
 A `running` row with no evidence after a crash is read as failed.
 
+For an improvement run, keep the outcome suite, baseline and candidate IDs,
+canonical status checks, score/cost delta and regression results in the log.
+Record apply, adoption and rollback as separate decisions with their own
+authorization and evidence; a `done` generation slice does not approve them.
+
 ## Log
 
 - <time> assume | <decision> | reversible: yes|no

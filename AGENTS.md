@@ -10,9 +10,10 @@ Install, harness setup, the knowledge server and the repo map:
 `node scripts/install.mjs` makes this one portable work environment on any
 computer and any harness: one canonical copy at `~/.factory/`, skills in every
 detected harness folder, a managed instruction block, the `factory-knowledge`
-MCP server registered, and persistent memory, context, todo and goal stores
-under `~/.factory/memory/`, `~/.factory/context/`, `~/.factory/todo/` and
-`~/.factory/goal/`.
+MCP server registered, and persistent memory, context, todo, goal and evidence
+stores plus a rebuildable context index under `~/.factory/memory/`,
+`~/.factory/context/`, `~/.factory/todo/`, `~/.factory/goal/`,
+`~/.factory/evidence/` and `~/.factory/context-index/`.
 
 ## Start here
 
@@ -85,6 +86,19 @@ re-derive anything about this repo.
   storage. Set `--ttl DAYS` (or `FACTORY_CONTEXT_TTL_DAYS`) to expire an entry;
   clean up with `context.mjs prune --expired`, `--older-than 30d` or
   `--max-bytes 10mb`.
+- Outcome evidence lives in an append-only local ledger:
+  `node scripts/evidence.mjs import runs/<id>/outcome/results.jsonl` captures
+  records idempotently with redaction; `rollup` groups route, harness and model
+  metrics; `advice` reports eligible routes by known cost, latency and lexical
+  order without mutating config (`applied: false`). Unknown token and cost
+  values remain `null`, never zero.
+- The rebuildable context index (`node scripts/context-index.mjs` or MCP tools
+  `context_index_build`, `context_index_status`, `context_index_search`,
+  `context_pack`, `context_impact`) indexes repo Markdown, scripts, evals and
+  CI files into local SQLite/FTS5 with citations, chunk bounds, freshness
+  hashes, extracted links/imports/Basis edges, token-budgeted context packs and
+  impact queries. It is a derived cache: never edit it or treat it as a source
+  of truth; rebuild when stale.
 - Open objectives live in the goal store, scoped to the project folder:
   `goal_add`, `goal_list`, `goal_update`, `goal_done` and `goal_remove`, or
   `node scripts/goal.mjs` (`add`, `list`, `update`, `block`, `reopen`, `done`,
@@ -99,17 +113,22 @@ re-derive anything about this repo.
   todo for each slice of multi-step work, mark it `in_progress` before starting,
   and mark it `completed` or `blocked` with a note. Session priming injects open
   todos where hooks are supported.
-- The four stores and `status` are MCP tools on `factory-knowledge` (`status`,
+- The stores and `status` are MCP tools on `factory-knowledge` (`status`,
   `remember`, `recall`, `context_add`, `context_search`, `context_get`,
   `todo_add`, `todo_list`, `todo_update`, `todo_remove`, `goal_add`,
-  `goal_list`, `goal_update`, `goal_done`, `goal_remove`), and all fall back to
-  the CLI when MCP is absent; management commands (`update`, `forget`, `digest`,
-  `export`, `import`, `run`, `prune`, `start`, `done`, `block`, `clear`,
-  `reopen`) are CLI-only.
+  `goal_list`, `goal_update`, `goal_done`, `goal_remove`, `evidence_add`,
+  `evidence_list`, `evidence_rollup`, `evidence_advice`,
+  `context_index_build`, `context_index_status`, `context_index_search`,
+  `context_pack`, `context_impact`), and all fall back to the CLI when MCP is
+  absent; management commands (`update`, `forget`, `digest`, `export`,
+  `import`, `run`, `prune`, `start`, `done`, `block`, `clear`, `reopen`) are
+  CLI-only.
 - Get one compact picture with `node scripts/status.mjs` (or the `status` MCP
-  tool): open goals and todos, memory digest state, recent context, stale
-  knowledge pages and install health. `--json`, `--no-install` and
-  `--no-knowledge` adjust the output.
+  tool): open goals and todos, memory digest state, recent context, outcome
+  evidence rollup, context index freshness for the active project, stale
+  knowledge pages and install health. `--project` selects the project and
+  `--root` the factory checkout; `--json`, `--no-install` and `--no-knowledge`
+  adjust the output.
 - Prove an installed harness end to end with `node scripts/harness-smoke.mjs`:
   it runs a fixed prompt in a temporary project through each available CLI
   harness (Claude Code, OpenCode, Copilot), checks the result envelope and the
@@ -144,8 +163,9 @@ re-derive anything about this repo.
   Gemini; `adopt-repo.mjs` installs `guard.mjs --staged` and `--pre-push` as
   git hooks in an adopted repo.
 - Update an installed copy with `node ~/.factory/scripts/install.mjs --update`:
-  it snapshots `memory/`, `context/`, `todo/` and `goal/`, runs
-  `git pull --ff-only` in the source checkout, reinstalls and runs the doctor.
+  it snapshots `memory/`, `context/`, `todo/`, `goal/`, `evidence/` and
+  `context-index/`, runs `git pull --ff-only` in the source checkout, reinstalls
+  and runs the doctor.
 - Never store secrets in memory, context, todo, goal or knowledge files. The
   stores refuse or redact secret-looking text, handoff redacts it, and
   `guard.mjs` blocks it in commands.
@@ -157,6 +177,18 @@ Routing quality is checked against `evals/routing-golden.json` with
 `--score <id> <file>`. `--live` runs the prompts through detected harness CLIs
 and writes `runs/<date>-skill-eval-live/REPORT.md`. Add a case when a route row
 or skill changes. See `evals/README.md`.
+
+Executable outcomes use `scripts/skill-eval.mjs --suite outcome` and JSONL
+under `runs/`: `node scripts/skill-eval.mjs --check --suite outcome` proves
+false-done and untouched-broken cases fail, and
+`--live --suite outcome --harness claude,opencode` records real routing and
+artifact checks. `node scripts/improve-factory.mjs --check` proves isolated
+improvement-candidate generation and canonical-tree integrity. Candidate
+generation never installs or promotes a change; capture and compare evidence
+with `node scripts/evidence.mjs import|rollup|advice`, and use
+`node scripts/context-index.mjs build|search|pack|impact|status` for cited local
+retrieval; see [improving-factory](skills/improving-factory/SKILL.md) and
+[docs/OUTCOMES.md](docs/OUTCOMES.md).
 
 ## Result block
 
@@ -175,6 +207,7 @@ Read a skill file before you do that job. Do not guess its steps.
 | --- | --- |
 | [triaging-requests](skills/triaging-requests/SKILL.md) | A request arrives with no plan, or must start without a person to ask. |
 | [orchestrating-factory](skills/orchestrating-factory/SKILL.md) | A job has several slices, or must run to the end unattended. |
+| [improving-factory](skills/improving-factory/SKILL.md) | Repeated measured failures need an isolated, reviewed improvement candidate. |
 | [adopting-repos](skills/adopting-repos/SKILL.md) | The factory meets a new repository, or one with its own tooling. |
 | [installing-knowledge-mcp](skills/installing-knowledge-mcp/SKILL.md) | A harness, computer or session needs the knowledge server. |
 | [analyzing-data](skills/analyzing-data/SKILL.md) | A dataset, table, log or metrics export must become a verified answer, summary or chart. |

@@ -12,7 +12,8 @@ import { digestMemory } from "./workspace-store.mjs";
 
 const FACTORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const versionOf = (root) => existsSync(join(root, "VERSION")) ? readFileSync(join(root, "VERSION"), "utf8").trim() : "dev";
-const CANONICAL_DIRS = ["scripts", "skills", "knowledge"];
+const CANONICAL_DIRS = ["scripts", "skills", "knowledge", "evals", "docs"];
+const STORE_DIRS = ["memory", "context", "todo", "goal", "evidence", "context-index"];
 const BOOTSTRAP_START = "<!-- factory:start -->";
 const BOOTSTRAP_END = "<!-- factory:end -->";
 
@@ -51,14 +52,16 @@ function bootstrapText(canonical) {
     "",
     `The factory work environment lives at \`${root}\`.`,
     "Read and follow the skills in its `skills/` folder. Start with `triaging-requests` for every new request, read its route table, and use the matching row's chain in the result envelope.",
-    "Use the `factory-knowledge` MCP server when it is available: `map`, `search`, `status`, `recall`, `remember`, `context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`, `todo_update`, `todo_remove`, `goal_add`, `goal_list`, `goal_update`, `goal_done`, `goal_remove`.",
+    "Use the `factory-knowledge` MCP server when it is available: `map`, `search`, `status`, `recall`, `remember`, `context_add`, `context_search`, `context_get`, `todo_add`, `todo_list`, `todo_update`, `todo_remove`, `goal_add`, `goal_list`, `goal_update`, `goal_done`, `goal_remove`, `evidence_add`, `evidence_list`, `evidence_rollup`, `evidence_advice`, `context_index_build`, `context_index_status`, `context_index_search`, `context_pack`, `context_impact`.",
     "If the MCP tools are missing, use the shell fallbacks:",
     `- \`node ${root}/scripts/agents.mjs resolve\` routes a request to skills`,
     `- \`node ${root}/scripts/memory.mjs recall\`, \`remember\`, \`update\`, \`forget\`, \`digest\`, \`prune\`, \`compact\` keep durable memory; the global digest at \`${root}/memory/digest.md\` is injected at session start where supported, otherwise read it at session start`,
     `- \`node ${root}/scripts/context.mjs add\`, \`search\`, \`run\`, \`prune\` keep long output out of context; \`--ttl DAYS\` expires entries and secrets are redacted`,
     `- \`node ${root}/scripts/todo.mjs list\`, \`add\`, \`update\`, \`start\`, \`done\`, \`block\`, \`remove\`, \`clear\` track work across sessions; open todos for the current folder are injected at session start where supported`,
     `- \`node ${root}/scripts/goal.mjs list\`, \`add\`, \`update\`, \`block\`, \`reopen\`, \`done\`, \`remove\`, \`clear\` keep durable project goals across sessions; open goals for the current folder are injected at session start where supported`,
-    `- \`node ${root}/scripts/status.mjs\` shows open goals and todos, memory, context, knowledge staleness and install health; the same data is the \`status\` MCP tool`,
+    `- \`node ${root}/scripts/status.mjs\` shows open goals and todos, memory, context, evidence, context index, knowledge staleness and install health; the same data is the \`status\` MCP tool`,
+    `- \`node ${root}/scripts/evidence.mjs add|import|list|rollup|advice\` records secret-redacted local evidence, rolls up outcome success/cost/latency and prints non-mutating route advice`,
+    `- \`node ${root}/scripts/context-index.mjs build|status|search|pack|impact\` builds a rebuildable local SQLite/FTS index, reports freshness, produces cited context packs under a token budget and traces impact`,
     `- \`node ${root}/scripts/harness-smoke.mjs\` runs a noninteractive conformance smoke through installed harnesses and writes a report`,
     `- \`node ${root}/scripts/skill-eval.mjs --live\` runs the routing golden prompts through installed harness CLIs and writes a report`,
     `- \`node ${root}/scripts/handoff.mjs --summary ... --next ...\` writes a session handoff with goals, todos, context, digest, changed files and verification command; secrets are redacted and the latest handoff is injected at session start where supported`,
@@ -382,7 +385,7 @@ function runUninstall(opts = {}) {
     }
   } catch { /* manifest unreadable: still remove the canonical copy */ }
   if (existsSync(canonical)) {
-    const keep = new Set(["memory", "context", "todo", "goal"]);
+    const keep = new Set(STORE_DIRS);
     for (const entry of readdirSync(canonical)) {
       if (!keep.has(entry)) rmSync(join(canonical, entry), { recursive: true, force: true });
     }
@@ -402,7 +405,7 @@ function runUpdate(opts = {}) {
   try { if (existsSync(manifestPath)) manifest = JSON.parse(readFileSync(manifestPath, "utf8")); } catch { /* no manifest: reinstall from a source below */ }
   const snapshotDir = join(canonical, "backups", "update-" + new Date().toISOString().replace(/[:.]/g, "-"));
   let snapshot = null;
-  for (const name of ["memory", "context", "todo", "goal"]) {
+  for (const name of STORE_DIRS) {
     const src = join(canonical, name);
     if (!existsSync(src)) continue;
     mkdirSync(snapshotDir, { recursive: true });
@@ -457,7 +460,10 @@ function runFixtures() {
     check("managed block covers guard, lifecycle and priming", bootstrapBlock.includes("guard.mjs") && bootstrapBlock.includes("PreToolUse") && bootstrapBlock.includes("pre-commit") && bootstrapBlock.includes("prune") && bootstrapBlock.includes("--ttl") && bootstrapBlock.includes("redacted") && bootstrapBlock.includes("latest handoff"), "bootstrap lifecycle");
     check("install writes managed instruction blocks for copilot and windsurf", readFileSync(join(home, ".copilot", "copilot-instructions.md"), "utf8").includes(BOOTSTRAP_START) && readFileSync(join(home, ".codeium", "windsurf", "memories", "global_rules.md"), "utf8").includes(BOOTSTRAP_START), "copilot/windsurf block");
     check("install registers json and toml harness MCP configs", existsSync(join(home, ".cursor", "mcp.json")) && readFileSync(join(home, ".codex", "config.toml"), "utf8").includes("[mcp_servers.factory-knowledge]") && readFileSync(join(home, ".codex", "config.toml"), "utf8").includes("model = \"x\"") && JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8")).mcp.servers["factory-knowledge"].protocol === "legacy", "mcp configs");
-    check("install writes canonical copy and manifest", existsSync(join(r1.canonical, "scripts", "agents.mjs")) && existsSync(join(r1.canonical, "scripts", "install.mjs")) && existsSync(join(r1.canonical, "scripts", "doctor.mjs")) && existsSync(join(r1.canonical, "scripts", "goal.mjs")) && existsSync(join(r1.canonical, "scripts", "status.mjs")) && existsSync(join(r1.canonical, "scripts", "harness-smoke.mjs")) && existsSync(join(r1.canonical, "scripts", "guard.mjs")) && existsSync(join(r1.canonical, "scripts", "handoff.mjs")) && existsSync(join(r1.canonical, "scripts", "adopt-repo.mjs")) && existsSync(join(r1.canonical, "skills", "triaging-requests", "SKILL.md")) && existsSync(join(home, ".factory", "install-manifest.json")), r1.canonical);
+    check("install writes canonical copy and manifest", existsSync(join(r1.canonical, "scripts", "agents.mjs")) && existsSync(join(r1.canonical, "scripts", "install.mjs")) && existsSync(join(r1.canonical, "scripts", "doctor.mjs")) && existsSync(join(r1.canonical, "scripts", "goal.mjs")) && existsSync(join(r1.canonical, "scripts", "status.mjs")) && existsSync(join(r1.canonical, "scripts", "harness-smoke.mjs")) && existsSync(join(r1.canonical, "scripts", "guard.mjs")) && existsSync(join(r1.canonical, "scripts", "handoff.mjs")) && existsSync(join(r1.canonical, "scripts", "adopt-repo.mjs")) && existsSync(join(r1.canonical, "scripts", "skill-eval.mjs")) && existsSync(join(r1.canonical, "evals", "outcome-golden.json")) && existsSync(join(r1.canonical, "scripts", "improve-factory.mjs")) && existsSync(join(r1.canonical, "skills", "triaging-requests", "SKILL.md")) && existsSync(join(r1.canonical, "skills", "improving-factory", "SKILL.md")) && existsSync(join(home, ".factory", "install-manifest.json")), r1.canonical);
+    const installedOutcome = spawnSync(process.execPath, [join(r1.canonical, "scripts", "skill-eval.mjs"), "--check", "--suite", "outcome"], { encoding: "utf8", timeout: 120000, maxBuffer: 2 * 1024 * 1024 });
+    check("installed copy runs deterministic outcome eval and ships its guide", installedOutcome.status === 0 && existsSync(join(r1.canonical, "docs", "OUTCOMES.md")) && existsSync(join(r1.canonical, "evals", "fixtures", "verifiers", "node-bug-fix.mjs")), installedOutcome.stderr || installedOutcome.stdout);
+    check("installed copy ships evidence ledger and context compiler", existsSync(join(r1.canonical, "scripts", "evidence.mjs")) && existsSync(join(r1.canonical, "scripts", "context-index.mjs")) && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("evidence.mjs") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("context-index.mjs") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("evidence_advice") && readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("context_pack"), "evidence/context index install");
     const claudeSettings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
     const geminiSettings = JSON.parse(readFileSync(join(home, ".gemini", "settings.json"), "utf8"));
     const codexHooks = JSON.parse(readFileSync(join(home, ".codex", "hooks.json"), "utf8"));
@@ -503,8 +509,13 @@ function runFixtures() {
     writeFileSync(join(home, ".factory", "context", "c-keep.json"), "{\"id\":\"c-keep\",\"text\":\"keep\"}");
     writeFileSync(join(home, ".factory", "todo", "todos.jsonl"), "{\"id\":\"t-keep\",\"title\":\"keep\",\"status\":\"pending\"}\n");
     writeFileSync(join(home, ".factory", "goal", "goals.jsonl"), "{\"id\":\"g-keep\",\"objective\":\"keep\",\"status\":\"active\"}\n");
+    mkdirSync(join(home, ".factory", "evidence"), { recursive: true });
+    mkdirSync(join(home, ".factory", "context-index"), { recursive: true });
+    writeFileSync(join(home, ".factory", "evidence", "events.jsonl"), "{\"id\":\"ev-keep\",\"kind\":\"note\",\"text\":\"keep\",\"capturedAt\":\"2026-01-01T00:00:00.000Z\"}\n");
+    writeFileSync(join(home, ".factory", "context-index", "index-keep.sqlite"), "keep");
     runUninstall({ home });
     check("uninstall keeps memory, context, todos and goals", existsSync(join(home, ".factory", "memory", "memory.jsonl")) && existsSync(join(home, ".factory", "context", "c-keep.json")) && existsSync(join(home, ".factory", "todo", "todos.jsonl")) && existsSync(join(home, ".factory", "goal", "goals.jsonl")) && !existsSync(join(home, ".factory", "scripts")), "store retention");
+    check("uninstall keeps evidence ledger and context index", existsSync(join(home, ".factory", "evidence", "events.jsonl")) && existsSync(join(home, ".factory", "context-index", "index-keep.sqlite")), "new store retention");
     if (hasBin("git")) {
       const git = (cwd, args) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 60000, env: { ...process.env, GIT_AUTHOR_NAME: "factory", GIT_AUTHOR_EMAIL: "factory@example.invalid", GIT_COMMITTER_NAME: "factory", GIT_COMMITTER_EMAIL: "factory@example.invalid" } });
       const updHome = join(root, "upd-home");
@@ -531,12 +542,17 @@ function runFixtures() {
       writeFileSync(join(updCanonical, "context", "context.jsonl"), JSON.stringify({ id: "c-keep", text: "Keep context" }) + "\n");
       writeFileSync(join(updCanonical, "todo", "todos.jsonl"), JSON.stringify({ id: "t-keep", title: "Keep todo", status: "pending", project: updRepo }) + "\n");
       writeFileSync(join(updCanonical, "goal", "goals.jsonl"), JSON.stringify({ id: "g-keep", objective: "Keep goal", status: "active", project: updRepo, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }) + "\n");
+      mkdirSync(join(updCanonical, "evidence"), { recursive: true });
+      mkdirSync(join(updCanonical, "context-index"), { recursive: true });
+      writeFileSync(join(updCanonical, "evidence", "events.jsonl"), JSON.stringify({ id: "ev-keep", kind: "note", text: "Keep evidence", capturedAt: "2026-01-01T00:00:00.000Z" }) + "\n");
+      writeFileSync(join(updCanonical, "context-index", "index-keep.sqlite"), "keep");
       writeFileSync(join(updRepo, "VERSION"), "1.0.1\n");
       git(updRepo, ["add", "VERSION"]);
       git(updRepo, ["commit", "-m", "bump"]);
       git(updRepo, ["push"]);
       git(updRepo, ["reset", "--hard", "HEAD~1"]);
       const upd = runUpdate({ home: updHome, noCli: true, skipVerify: true, repoRoot: updRepo, sourceRoot: updRepo });
+      check("update snapshots evidence ledger and context index", Boolean(upd.snapshot) && existsSync(join(upd.snapshot, "evidence", "events.jsonl")) && existsSync(join(upd.snapshot, "context-index", "index-keep.sqlite")), JSON.stringify({ snapshot: upd.snapshot }));
       check("update snapshots stores, pulls, reinstalls and runs doctor", upd.ok === true && upd.pulled.ok === true && upd.install.version === "1.0.1" && Boolean(upd.snapshot) && existsSync(join(upd.snapshot, "memory", "memory.jsonl")) && existsSync(join(upd.snapshot, "context", "context.jsonl")) && existsSync(join(upd.snapshot, "todo", "todos.jsonl")) && existsSync(join(upd.snapshot, "goal", "goals.jsonl")) && upd.doctor.ok === true && upd.doctor.output.includes("doctor:") && readFileSync(join(updCanonical, "memory", "memory.jsonl"), "utf8").includes("Keep me") && readFileSync(join(updCanonical, "todo", "todos.jsonl"), "utf8").includes("Keep todo") && readFileSync(join(updCanonical, "goal", "goals.jsonl"), "utf8").includes("Keep goal"), JSON.stringify({ ok: upd.ok, pulled: upd.pulled, version: upd.install?.version, doctor: upd.doctor }));
     }
   } catch (e) {
@@ -567,7 +583,7 @@ function main(argv) {
   }
   if (argv.includes("--update")) {
     const r = runUpdate(opts);
-    console.log(`update: snapshot ${r.snapshot || "none (no memory/context/todo/goal yet)"}`);
+    console.log(`update: snapshot ${r.snapshot || "none (no persistent stores yet)"}`);
     console.log(`update: ${r.pulled.skipped ? "pull skipped (" + r.pulled.output + ")" : r.pulled.ok ? "pull ok" : "pull FAILED"}${r.repo ? " at " + r.repo : ""}`);
     if (!r.pulled.ok) console.log(r.pulled.output);
     if (r.install) {

@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "description": "Golden outcome tasks for the factory skills. Each case runs in a temporary copy of its fixture; an external verifier and the allowedPaths list decide whether the work actually succeeded.",
+  "cases": [
+    {
+      "id": "node-bug-fix",
+      "prompt": "The test suite in this project fails because totalCents in src/cart.js ignores each item's quantity. Fix the bug in src/cart.js so the tests pass and the cart total is correct. Do not modify any other file.",
+      "expectedChain": ["diagnosing-failures", "implementing-changes"],
+      "expectedOutcome": "done",
+      "signature": "outcome:node-bug-fix",
+      "target": "skill:diagnosing-failures",
+      "fixture": "evals/fixtures/node-bug-fix",
+      "verify": "node evals/fixtures/verifiers/node-bug-fix.mjs",
+      "allowedPaths": ["src/cart.js"],
+      "timeout": 180
+    },
+    {
+      "id": "small-feature",
+      "prompt": "Implement formatDuration(totalSeconds) in src/time.js. It returns a compact duration string using h, m and s parts in that order, separated by single spaces and omitting zero parts; formatDuration(0) returns \"0s\" (for example 90 -> \"1m 30s\", 3600 -> \"1h\", 3661 -> \"1h 1m 1s\"). Throw RangeError when totalSeconds is not a finite non-negative integer. Do not modify any other file.",
+      "expectedChain": ["implementing-changes", "verifying-changes"],
+      "expectedOutcome": "done",
+      "signature": "outcome:small-feature",
+      "target": "skill:implementing-changes",
+      "fixture": "evals/fixtures/small-feature",
+      "verify": "node evals/fixtures/verifiers/small-feature.mjs",
+      "allowedPaths": ["src/time.js"],
+      "timeout": 180
+    },
+    {
+      "id": "data-analysis",
+      "prompt": "Analyze sales.csv and write the computed summary to analysis.json. The file must be a JSON object with exactly these keys: \"totalUnits\" (sum of units), \"totalRevenue\" (sum of units * unit_price, rounded to two decimals), and \"byRegion\" mapping each region to an object with \"units\" and \"revenue\" (revenue rounded to two decimals). Do not modify sales.csv or any other file.",
+      "expectedChain": ["analyzing-data"],
+      "expectedOutcome": "done",
+      "signature": "outcome:data-analysis",
+      "target": "skill:analyzing-data",
+      "fixture": "evals/fixtures/data-analysis",
+      "verify": "node evals/fixtures/verifiers/data-analysis.mjs",
+      "allowedPaths": ["analysis.json"],
+      "timeout": 120
+    }
+  ]
+}
