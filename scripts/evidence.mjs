@@ -556,7 +556,7 @@ function parseOptionalNumber(value, name) {
 }
 
 function handleAdd(argv) {
-  const kind = flag(argv, "--kind") || "note";
+  const kind = flag(argv, "--kind");
   const file = flag(argv, "--file");
   let record = {};
   if (file) {
@@ -582,9 +582,8 @@ function handleAdd(argv) {
     const value = parseOptionalNumber(flag(argv, name), name);
     if (value !== undefined) record[key] = value;
   }
-  record.kind = kind;
-  const result = recordEvidence(record, { kind });
-  return result;
+  if (kind) record.kind = kind;
+  return recordEvidence(record);
 }
 
 function runCheck() {
@@ -683,6 +682,24 @@ function runCheck() {
       // checked below
     }
     check("CLI advice returns JSON", cli.status === 0 && parsed && parsed.applied === false && parsed.advice[0].recommendation.harness === "reliable", `${cli.status} ${cli.stdout} ${cli.stderr}`);
+
+    const addFile = path.join(temp, "add-record.json");
+    const addKind = (record, ...args) => {
+      fs.writeFileSync(addFile, JSON.stringify(record));
+      const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "add", "--file", addFile, ...args], { encoding: "utf8", env });
+      if (run.status !== 0) return `exit ${run.status}: ${run.stderr}`;
+      const { id } = JSON.parse(run.stdout);
+      return readEvidence(env).find((event) => event.id === id)?.kind;
+    };
+    const fromFile = addKind({ kind: "outcome", ok: true, caseId: "add-file" });
+    check("CLI add keeps the kind of a JSON file", fromFile === "outcome", String(fromFile));
+    const overridden = addKind({ kind: "note", text: "override" }, "--kind", "check");
+    check("CLI add --kind overrides the file", overridden === "check", String(overridden));
+    addKind({ id: "ev-add-keeps-id", ok: true, caseId: "add-id" }, "--kind", "outcome");
+    check("CLI add --kind outcome keeps a supplied id", readEvidence(env).some((event) => event.id === "ev-add-keeps-id"));
+    const defaulted = addKind({ text: "no kind" });
+    check("CLI add defaults to note", defaulted === "note", String(defaulted));
+
     const configAfter = configPaths.map((file) => fs.readFileSync(file));
     check(
       "advisor leaves tiers and route table unchanged",
