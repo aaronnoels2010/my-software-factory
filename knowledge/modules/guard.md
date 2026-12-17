@@ -12,6 +12,11 @@ Entry points:
   DIR`, `--level L0|L1|L2`, `--json`, `-- <command...>`, `--path FILE`,
   `--hook` (JSON tool event on stdin), `--staged`, `--pre-push`, and
   `--check` for fixtures.
+- `scripts/shell-commands.mjs:1` exports `splitShell`, which splits a flat shell
+  line into simple commands with their pipes, redirects and here-documents. It
+  evaluates nothing and throws on groups, functions, `case`, backticks, `${...}`
+  other than `${name}`, and substitutions other than
+  `"$(cat <<'EOF' ... EOF)"`.
 - `scripts/install.mjs:1` registers `guard.mjs --hook` in Claude Code and
   Codex `PreToolUse` and Gemini `BeforeTool`.
 - `scripts/adopt-repo.mjs:1` seeds `Level: L1` and `Protected:` in
@@ -26,6 +31,20 @@ Invariants:
 - `L0` allows read commands only and blocks writes and write commands. `L1`
   allows local edits and local commits and blocks outward acts `push`, `merge`,
   `deploy` and `publish`. `L2` allows outward acts.
+- `checkCommand` judges the commands in a line, not the words in it. Text that
+  names an act is ignored only for commands on a list of known safe ones:
+  `DATA_COMMANDS`, `SAFE_ARGUMENTS`, `GIT_DATA` and `DATA_SCRIPTS`. Every other
+  command is checked in full with its quoted text, because that can be a script,
+  and so is every command that shares a pipe with it.
+- No text on the line is exempt when `textCanRun` finds another way to run it: a
+  command in `NAME_CHANGERS`, a variable in `RUNNING_VARIABLE`, `git config`, a
+  file write next to a command that is not on a safe list, a write to a git hook
+  or git config, or a pipe or redirect on a whole loop or condition. A line that
+  `splitShell` refuses is checked as plain text, so odd syntax never allows an
+  act.
+- At L0 a redirect into a file is a write. `/dev/null` and `2>&1` are not.
+- Git options before the subcommand do not hide an act: `git -C <dir>` and
+  `git -c <key>=<value>` are read through to the subcommand.
 - `checkPath(file, { kind: "write" })` blocks a write at `L0` and any path
   matching a protected pattern. `checkCommand` also scans path-like tokens and
   output redirects for protected paths.
@@ -49,7 +68,8 @@ Invariants:
   with reasons; `--json` returns `{ ok, level, blocked, ... }`.
 
 Guard: `node scripts/guard.mjs --check` covers protected path parsing and
-matching, L0/L1/L2 rules, outward acts, write commands, secrets, default-level
+matching, L0/L1/L2 rules, outward acts, harmless text that names an act, acts
+hidden by options, quotes, pipes, files, functions and nested shells, write commands, secrets, default-level
 behavior, Claude/Codex/Gemini hook events, staged paths, pre-push and CLI
 allow/block exit codes.
 
@@ -60,6 +80,21 @@ Gotchas:
   installs git hooks in adopted repos. Re-run `doctor.mjs` after a reinstall,
   and trust Codex hooks once with `/hooks`. Existing user git hooks are left
   untouched, so the factory guard must be added by hand there.
+- Add a command to a safe list only when no option of it runs an argument or
+  writes a file. `find`, `xargs`, `env` and `test` stay out for that reason.
+- Do not teach `splitShell` more syntax to remove a false alarm. Two wider
+  versions each let real acts pass, because bash 3.2, bash 5 and zsh read groups,
+  substitutions and expansions in different ways. Prove a change with
+  `runs/20261217-guard-fix/guard-probe.mjs` and `guard-fuzz.mjs`: both run lines
+  in real shells with a fake git and compare the result with an older guard.
+- The guard stops mistakes, not a person who hides a command. It does not see a
+  script file written in one call and run in the next, a word built from parts
+  (`$(echo git) push`), a git alias from the environment, options between a tool
+  and its subcommand (`npm --prefix app publish`), or `gh pr merge`.
+- It still blocks harmless lines when a command on them is not on a safe list,
+  such as `touch docs/deploy.md`, `npx vitest -t "deploy"` or a script that is
+  written and run in one line, and when the syntax is not flat, such as a
+  function body.
 - `L1` does not block local writes; use `L0` when the brief is read-only.
 - Path matching is lexical, not a symlink or filesystem permission check.
 - Keep `Protected:` current in `knowledge/adoption.md`; pattern parsing splits
@@ -68,4 +103,4 @@ Gotchas:
   `scripts/workspace-store.mjs`; redact the command or reference a secret
   location instead of passing the value.
 
-Basis: scripts/guard.mjs@3426a727ebfe, scripts/workspace-store.mjs@574328e3a585, scripts/install.mjs@33d06770de61, scripts/doctor.mjs@189dee9b6650, scripts/adopt-repo.mjs@6a986bbdebbf
+Basis: scripts/shell-commands.mjs@14c7043cd81d, scripts/guard.mjs@db8fbd91cabf, scripts/workspace-store.mjs@574328e3a585, scripts/install.mjs@33d06770de61, scripts/doctor.mjs@189dee9b6650, scripts/adopt-repo.mjs@6a986bbdebbf

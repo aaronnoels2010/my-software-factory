@@ -12,14 +12,44 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { scanSecrets } from "./workspace-store.mjs";
+import { splitShell } from "./shell-commands.mjs";
 
 const LEVELS = ["L0", "L1", "L2"];
+const GIT_VALUE_OPTIONS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"];
+// Each option can match in one way only and the count has a limit, so the search stays fast.
+const gitAct = (sub) => new RegExp(String.raw`\bgit(?:\s+(?:(?:${GIT_VALUE_OPTIONS.join("|")})\s+[^\s-]\S*|-[\w-]+(?:=\S+)?)){0,20}\s+${sub}(?![-\w])`);
 const OUTWARD_ACTS = [
-  { name: "push", re: /\bgit\s+push\b/ },
-  { name: "merge", re: /\bgit\s+merge\b/ },
+  { name: "push", re: gitAct("push") },
+  { name: "merge", re: gitAct("merge") },
   { name: "deploy", re: /\b(?:deploy|kubectl\s+apply|terraform\s+apply|helm\s+(?:upgrade|install)|fly\s+deploy)\b/i },
   { name: "publish", re: /\b(?:npm|pnpm|yarn|bun)\s+publish\b|\bdocker\s+push\b|\bgh\s+release\b/i },
 ];
+// The lists below name what is known to be safe. Text that names an act is
+// ignored only for a command on them, and only when nothing else on the line
+// can run that text.
+// Commands that read or print their arguments and never run them.
+const DATA_COMMANDS = new Set(["echo", "grep", "egrep", "fgrep", "cat", "ls", "head", "tail", "wc", "cut", "tr", "nl", "column", "tee", "diff", "jq", "cd", "pwd", "basename", "dirname", "which", "type", "stat", "file", "true", "false"]);
+// Factory scripts that store or check text. context.mjs is absent: its `run` starts a command.
+const DATA_SCRIPTS = new Set(["todo.mjs", "goal.mjs", "memory.mjs", "evidence.mjs", "handoff.mjs", "run-record.mjs", "check-report.mjs", "guard.mjs"]);
+// Git subcommands that never run an argument.
+const GIT_DATA = new Set(["add", "blame", "branch", "cat-file", "checkout", "commit", "describe", "diff", "grep", "log", "ls-files", "ls-tree", "merge-base", "merge-tree", "notes", "reset", "restore", "rev-list", "rev-parse", "rm", "shortlog", "show", "stash", "status", "switch", "tag", "worktree"]);
+// Commands that are safe only when every argument matches.
+const SAFE_ARGUMENTS = {
+  sort: /^(?:-[a-np-zA-Z0-9,.]+|[\d,.]+)$/,
+  uniq: /^(?:-[a-zA-Z0-9]+|\d+)$/,
+  sed: /^(?:-[nEr]+|s([/|#,])(?:(?!\1).)*\1(?:(?!\1).)*\1[gpI\d]*|[\d,$]+[pd])$/,
+  awk: /^(?:-F.*|\{\s*print[\s$\w,]*\})$/,
+  set: /^(?:-[eux]*o?|pipefail)$/,
+};
+// Commands that can change what a name runs later on the line.
+const NAME_CHANGERS = new Set(["alias", "unalias", "hash", "enable", "disable", "functions", "function", "autoload", "zmodload", "emulate", "eval", "source", ".", "exec", "trap", "coproc", "fc", "command", "builtin", "noglob", "nocorrect", "-", "set"]);
+// Variables that make a later command start another program.
+const RUNNING_VARIABLE = /^(?:GIT_\w+|PAGER|EDITOR|VISUAL|LESS\w*|NODE_\w+|LD_\w+|DYLD_\w+|\w*PATH|path|ENV|BASH_ENV|IFS|PS\d|PROMPT\w*|functions|[gs]?aliases|commands)(?:\[|\+?=|$)/;
+const OPENERS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "time"]);
+const CLOSERS = new Set(["fi", "done"]);
+const PLAIN_WORD = /^[\w@%+=:,./~-]*$/;
+// A redirect into a file, in text that may hold a script. `=>` is not one.
+const WRITE_REDIRECT = /(?<!=)>(?!&\d|>?\s*\/dev\/(?:null|stdout|stderr)\b)/;
 const WRITE_CMD = /\b(?:rm|rmdir|mv|cp|tee|touch|mkdir|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|git\s+(?:add|commit|checkout|switch|reset|clean|apply|rm|mv)|npm\s+install|pnpm\s+(?:add|install)|yarn\s+add|bun\s+(?:add|install)|pip\s+install)\b/;
 
 function flag(argv, name) {
@@ -87,6 +117,99 @@ export function checkPath(file, opts = {}) {
   return { ok: blocked.length === 0, level, path: file, matched: matched || null, blocked };
 }
 
+// The subcommand, and whether an option before it can start a program.
+function parseGit(args) {
+  let runs = false;
+  let i = 1;
+  while (i < args.length && args[i].startsWith("-")) {
+    if (/^(?:-c$|--config-env|--exec-path=)/.test(args[i])) runs = true;
+    i += GIT_VALUE_OPTIONS.includes(args[i]) ? 2 : 1;
+  }
+  return { sub: args[i] ?? "", runs };
+}
+
+// True when a command only reads, prints or stores its arguments.
+function isData(name, args, git) {
+  if (args[0].includes("/") && !/^(?:\/usr)?\/bin\/[^/]+$/.test(args[0])) return false;
+  if (CLOSERS.has(name)) return args.length === 1;
+  if (name === "node") return DATA_SCRIPTS.has(path.basename(args[1] ?? ""));
+  if (Object.hasOwn(SAFE_ARGUMENTS, name)) return args.slice(1).every((arg) => SAFE_ARGUMENTS[name].test(arg));
+  // These have an option that runs or writes text, and the value of a variable can be one.
+  if (["git", "rg", "printf"].includes(name) && args.some((arg) => arg.startsWith("$"))) return false;
+  if (git) return GIT_DATA.has(git.sub) && !git.runs && !args.some((arg) => /^-(?:[a-zA-Z0-9]*O|-o[pu])/.test(arg));
+  if (name === "rg") return !args.some((arg) => /^--(?:pre|hostname-bin)/.test(arg));
+  if (name === "printf") return !args[1]?.startsWith("-v");
+  return DATA_COMMANDS.has(name);
+}
+
+function describe(command) {
+  const assignments = [];
+  let start = 0;
+  for (; start < command.words.length; start += 1) {
+    if (/^\w+\+?=/.test(command.words[start])) assignments.push(command.words[start]);
+    else if (!OPENERS.has(command.words[start])) break;
+  }
+  const args = command.words.slice(start);
+  const name = path.basename(args[0] ?? "");
+  const git = name === "git" ? parseGit(args) : null;
+  const data = args.length ? isData(name, args, git) : true;
+  const writes = [...command.writes, ...(name === "tee" ? args.slice(1) : []), ...(git ? args.filter((arg) => arg.startsWith("--ou")) : [])].filter((file) => !/^\/dev\/(?:null|stdout|stderr)$/.test(file));
+  return { ...command, assignments, args, name, git, data, writes };
+}
+
+// True when a command on the line can run text that another command holds by a
+// way other than a pipe. Then no text on the line is exempt.
+function textCanRun(commands) {
+  const written = commands.flatMap(({ writes }) => writes);
+  if (written.length) {
+    if (commands.some(({ data }) => !data)) return true;
+    // Git runs its hooks and its config, and node loads modules.
+    const places = [...written, ...commands.flatMap(({ name, args }) => (name === "cd" ? args.slice(1) : []))];
+    if (places.some((file) => /\.git(?!(?:hub|ignore|keep)\b)|hooks|\.husky/i.test(file))) return true;
+    if (commands.some(({ name }) => name === "git" || name === "node") && places.some((file) => !PLAIN_WORD.test(file))) return true;
+    if (commands.some(({ name }) => name === "node") && written.some((file) => /\.(?:[cm]?js|json)$/i.test(file))) return true;
+  }
+  return commands.some(({ words, args, name, git, data, assignments, pipeIn, pipeOut, redirected }) => {
+    // Text that enters or leaves a loop or a condition as a whole.
+    if (OPENERS.has(words[0]) && pipeIn) return true;
+    if ((CLOSERS.has(name) || !args.length) && (pipeIn || pipeOut || redirected)) return true;
+    if (assignments.some((word) => RUNNING_VARIABLE.test(word)) || git?.sub === "config") return true;
+    return !data && (NAME_CHANGERS.has(name) || !/^[\w./~$@+-]+$/.test(args[0]) || args.some((word) => RUNNING_VARIABLE.test(word)));
+  });
+}
+
+// The text with its quotes, and without quotes and escapes, because these can
+// split a word in two.
+const spellings = (text) => [text, text.replace(/\\\n/g, " ").replace(/\$(?=')|[\\'"]/g, "")];
+
+// The parts of a command line that a shell can run as code, and whether it
+// writes a file. A line that cannot be split is code as a whole.
+function runnableText(line) {
+  const whole = { code: spellings(line), writes: WRITE_REDIRECT.test(line) };
+  let commands;
+  try {
+    commands = splitShell(line).map(describe);
+  } catch {
+    return whole;
+  }
+  if (textCanRun(commands)) return whole;
+  // A pipe carries text, so one command that can run it makes the whole pipeline code.
+  const running = new Set(commands.filter(({ data }) => !data).map(({ pipeline }) => pipeline));
+  const code = [];
+  let writes = commands.some((command) => command.writes.length);
+  for (const { raw, args, bodies, assignments, git, pipeline } of commands) {
+    code.push(...spellings(assignments.join(" ")));
+    if (git) code.push(`git ${git.sub}`);
+    if (!running.has(pipeline)) continue;
+    const text = [...args, ...bodies].join(" ");
+    code.push(...spellings(raw), ...spellings(text));
+    writes ||= WRITE_REDIRECT.test(text);
+  }
+  return { code, writes };
+}
+
+const quoteWord = (word) => (word && PLAIN_WORD.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`);
+
 export function checkCommand(command, opts = {}) {
   const project = path.resolve(opts.project || process.cwd());
   const level = opts.level || process.env.FACTORY_LEVEL || readLevel(project) || "L1";
@@ -94,13 +217,16 @@ export function checkCommand(command, opts = {}) {
   const protectedPatterns = opts.protectedPatterns || parseProtected(project);
   const text = Array.isArray(command) ? command.join(" ") : String(command ?? "");
   const blocked = [];
-  const outward = OUTWARD_ACTS.filter((act) => act.re.test(text)).map((act) => act.name);
+  // A list of words comes from a shell that already removed the quotes.
+  const line = Array.isArray(command) && command.length > 1 ? command.map((word) => quoteWord(String(word))).join(" ") : text;
+  const { code, writes } = runnableText(line);
+  const outward = OUTWARD_ACTS.filter((act) => code.some((part) => act.re.test(part))).map((act) => act.name);
   if (level !== "L2" && outward.length) blocked.push(`level ${level} does not allow outward act: ${outward.join(", ")}`);
-  if (level === "L0" && WRITE_CMD.test(text)) blocked.push(`level L0 does not allow write commands: ${text.split(/\s+/).slice(0, 3).join(" ")}`);
+  if (level === "L0" && (writes || code.some((part) => WRITE_CMD.test(part)))) blocked.push(`level L0 does not allow write commands: ${text.split(/\s+/).slice(0, 3).join(" ")}`);
   const secrets = scanSecrets(text);
   if (secrets.length) blocked.push(`command contains a possible ${secrets.join(", ")}; remove or redact it first`);
   const candidates = new Set();
-  for (const match of text.matchAll(/(?:^|\s)(?:-o|--out|--output)?\s*[>]+\s*([^\s;&|]+)/g)) candidates.add(match[1]);
+  for (const match of text.matchAll(/(?<!>)>+\s*([^\s;&|]+)/g)) candidates.add(match[1]);
   const tokens = text.match(/"[^"]*"|'[^']*'|[^\s;&|]+/g) || [];
   for (const token of tokens) {
     const value = token.replace(/^["']|["']$/g, "");
@@ -134,7 +260,7 @@ export function checkHook(input, opts = {}) {
   const lower = tool.toLowerCase();
   const level = opts.level || process.env.FACTORY_LEVEL || readLevel(project) || "L1";
   if (/^(?:bash|shell|run_shell_command|exec_command|shell_command)$/.test(lower) || lower.includes("bash") || lower.includes("shell")) {
-    return { ...checkCommand(String(ti.command ?? ti.cmd ?? ""), { ...opts, project }), tool };
+    return { ...checkCommand(ti.command ?? ti.cmd, { ...opts, project }), tool };
   }
   if (lower === "apply_patch" || lower === "applypatch") {
     const files = patchPaths(ti.command ?? ti.patch ?? ti.input ?? "");
@@ -194,6 +320,206 @@ function runCheck() {
     must(checkCommand("git status", { project, level: "L0" }).ok, "L0 read command should be allowed");
     must(!checkCommand("rm docs/adr/0001.md", { project }).ok, "command touching protected path should block");
     must(!checkCommand("curl -H 'Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz123456'", { project }).ok, "secret in command should block");
+    // Text that names an outward act is not the act.
+    const harmless = [
+      "git merge-base --is-ancestor main HEAD",
+      "git log --grep 'git push' --oneline",
+      "git commit -qm 'docs: explain git push and deploy'",
+      "git commit -m \"$(cat <<'EOF'\nfix: don't git push here\n\nnever deploy\nEOF\n)\"",
+      "git checkout deploy",
+      "git diff -- docs/deploy.md",
+      "grep -rnE 'git push|deploy' skills | head -5",
+      "grep -n deploy a.md | sed 's/x/y/' | awk '{print $1}'",
+      "echo 'next: git merge, then git push' && git status",
+      "cat docs/deploy.md",
+      "cat > note.txt <<'EOF'\nthen git push origin main\nEOF\nnode scripts/check-report.mjs note.txt",
+      "for f in a.md b.md; do grep -n 'git push' \"$f\"; done",
+      "if grep -q 'git push' a.md; then echo found; fi",
+      "node ~/.factory/scripts/todo.mjs block t-1 --note 'git merge and git push are denied'",
+      "F=~/.factory/scripts; node $F/goal.mjs add 'deploy the site'",
+      "node scripts/guard.mjs --level L2 -- git push origin main",
+      "npm test # then git push",
+      "git commit -qm 'explain git push' && npm test",
+      "LC_ALL=C grep -c 'git push' a.md",
+      "set -euo pipefail; grep -n 'git push' a.md | sort | uniq -c",
+      "node \"${ROOT}/scripts/todo.mjs\" add 'deploy the site'",
+      "printf 'deploy/\\n' >> .gitignore",
+      "git commit -m \"$(cat <<EOF\nfix(guard): allow 'git push' in text (a note)\nEOF\n)\"",
+    ];
+    for (const command of harmless) must(checkCommand(command, { project }).ok, `should allow: ${JSON.stringify(command)} -> ${checkCommand(command, { project }).blocked.join("; ")}`);
+    must(checkCommand(["git", "commit", "-m", "note; git push later"], { project }).ok, "an argument list must keep its word borders");
+    must(checkCommand("grep -n 'git commit' a.md", { project, level: "L0" }).ok, "L0 should allow a search for a write command");
+
+    // An act stays blocked wherever the shell would run it.
+    const acts = [
+      "git -C /tmp/repo push",
+      "git -c user.name=x push origin main",
+      "git --no-pager merge topic",
+      "git \"push\" origin main",
+      "git status && git push",
+      "git status; git push",
+      "git status\ngit push",
+      "git status & git push",
+      "(cd repo && git push)",
+      "{ git push; }",
+      "if true; then git push; fi",
+      "for r in a b; do git push $r; done",
+      "echo \"$(git push)\"",
+      "echo `git push`",
+      "cat <(git push)",
+      "cat <<EOF\n$(git push)\nEOF",
+      "GIT_SSH=x git push",
+      "sudo git push",
+      "env A=b git push",
+      "bash -c 'git push'",
+      "sh <<'EOF'\ngit push\nEOF",
+      "echo 'git push' | bash",
+      "echo 'git push' | tee x | sh",
+      "echo 'git push' | xargs -I{} sh -c '{}'",
+      "echo 'git push' > x.sh && bash x.sh",
+      "echo 'git push' > x.sh; ./x.sh",
+      "cat > run.mjs <<'EOF'\nexecSync('git push')\nEOF\nnode run.mjs",
+      "X='git push'; $X",
+      "for c in 'git push'; do $c; done",
+      "eval 'git push'",
+      "f() { git push; }; f",
+      "f() { X='g\\it push'; bash -c \"$X\"; }; f",
+      "echo() { \"$@\"; }; echo git push",
+      "function echo { \"$@\"; }; echo git push",
+      "ssh host 'git push'",
+      "python3 -c \"import os; os.system('git push')\"",
+      "node -e \"require('child_process').execSync('git push')\"",
+      "git submodule foreach 'git push'",
+      "git rebase main --exec 'git push'",
+      "git config alias.p '!git push'",
+      "git -c alias.p='!git push' p",
+      "find . -name x -exec git push {} +",
+      "rg --pre 'git push' x",
+      "node ~/.factory/scripts/context.mjs run -- git push",
+      "bash -c 'g\\it push'",
+      "echo 'git \\\n push' | bash",
+      "X='g\\it push'; eval \"$X\"",
+      "npm run deploy",
+      "./deploy.sh prod",
+      "make deploy",
+      "ssh host 'cd app && ./deploy.sh'",
+      "kubectl apply -f x.yml",
+      "npm publish --access public",
+      "gh release create v1",
+      "echo 'unclosed git push",
+      "echo 'unclosed; g\\it push",
+      "bash <<'EOF'\ng\\it push\nEOF | cat",
+      "echo 'git push' | (sh)",
+      "echo 'git push' | (python3 -)",
+      "echo 'git push' | { true; python3 -; }",
+      "echo 'git push' | while read -r l; do $l; done",
+      "echo 'git push' > >(python3 -)",
+      "echo 'git push' | tee >(python3 -)",
+      "echo 'git push' | sed e",
+      "echo 'git push' | awk '{system($0)}'",
+      "echo 'git push' | awk '{print | \"sh\"}'",
+      "echo 'git push' | sort -o x.py; python3 x.py",
+      "echo 'git push' | uniq - x.py; python3 x.py",
+      "echo 'git push' > x.sh; sh -c \"$(cat x.sh)\"",
+      "echo 'git push' > x.sh; eval \"$(<x.sh)\"",
+      "echo 'git push' > a.txt; dd if=a.txt of=x.py; python3 x.py",
+      "echo 'git push' > todo.mjs && node todo.mjs",
+      "echo 'git push' > ./cat && ./cat",
+      "echo 'git push' > .git/hooks/pre-commit && git commit -m x",
+      "sh =(echo 'git push')",
+      "python3 =(echo 'git push')",
+      "X='$(git push)'; echo \"${X@P}\"",
+      "X='$(git push)'; echo ${(e)X}",
+      "printf -v 'a[$(git push)]' x",
+      "X='git push'; python3 run.py \"$X\"",
+      "GIT_PAGER='git push'; git log",
+      "alias echo=eval; echo 'git push'",
+      "git fetch -u 'sh -c \"git push\"' origin",
+      "git ls-remote --upload-pack='sh -c \"git push\"' origin",
+      "git clone --upload-pack='npm publish' a b",
+      "git grep -O'git push' x",
+      "git log --output=x.py --format='git push'; python3 x.py",
+      "git -c core.pager='g\\it push' -p log",
+      "xargs git --namespace x push",
+      "eval 'git --git-dir .git push'",
+      // Shell syntax that hides where a word, a comment or a here-document ends.
+      "echo ${x:- #}; git push",
+      "echo ${x:-<<EOF}\ngit push\nEOF}",
+      "echo `echo \\`git push\\``",
+      "echo `echo '`; git push; echo `'`",
+      "echo  #; git push",
+      "echo \r#; git push",
+      "cat <<$(x)\nfoo\n$(x)\ngit push",
+      "cat <<\"E\\OF\"\nE\\OF\ngit push\nEOF",
+      "cat <<A \"b\nc\"\nA\ngit push\nA",
+      "cat <<A\nx\\\nA\nA\ngit push\nA",
+      "echo \"$(case x in x) git push;; esac)\"",
+      "echo \"$(cat <<'E'\nx ) \"; git push; echo \"\nE\n)\"",
+      "echo \"$(cat <<'E'\nE\ngit push\nE\n)\"",
+      "for c (echo) git push",
+      "if true { git push }",
+      // Expansions that run the value of a variable.
+      "x='a[$(git push)]'; echo ${a[x]}",
+      "x='a[$(git push)]'; echo $[x]",
+      "x='a[$(git push)]'; echo ${y:x}",
+      "x='*(e:git push:)'; echo ${~x}",
+      "printf -v'a[$(git push)]' x",
+      // Text that reaches another command through a group, a loop or a variable.
+      "(python3 -) <<< 'git push'",
+      "{ python3 -; } <<'E'\ngit push\nE",
+      "while read -r l; do python3 x.py \"$l\"; done < <(echo 'git push')",
+      "while read -r l; do python3 x.py \"$l\"; done <<< 'git push'",
+      "while true; do echo 'git push'; done | python3 -",
+      "echo 'git push' | for i in 1; do python3 -; done",
+      "echo 'git push' | if true; then python3 -; fi",
+      "for x (echo 'git push') python3 x.py $x",
+      "echo 'git push'; python3 x.py \"$_\"",
+      // A name that no longer runs what it says.
+      "function a echo { python3 x.py \"$1\" }; echo 'git push'",
+      "echo a () { python3 x.py \"$1\" }; echo 'git push'",
+      `echo (${" ".repeat(30)}) { python3 x.py "$1"; }; echo 'git push'`,
+      "functions[echo]='python3 x.py \"$1\"'; echo 'git push'",
+      "typeset 'functions[echo]=python3 x.py \"$1\"'; echo 'git push'",
+      "hash cat=/tmp/x; cat 'git push'",
+      "F=todo.mjs; echo 'git push' > $F; node todo.mjs",
+      "echo 'git push' >! todo.mjs; node todo.mjs",
+      "echo 'git push' > workspace-store.mjs; node todo.mjs list",
+      // Git options and settings that start a program.
+      "git grep --open='git push #' -e foo",
+      "git grep -iO'git push #' foo",
+      "x=-O; git grep $x'git push' foo",
+      "export GIT_PAGER=sh; git log --format='git push'",
+      "read GIT_PAGER < a.txt; git log --format='git push'",
+      "git config core.pager sh; git log --format='git push'",
+      "git --exec-path=/tmp/x log --format='git push'",
+      "git log --outp=x.py --format='git push'; python3 x.py",
+      "git log --output todo.mjs --format='git push'; node todo.mjs",
+      "git --config-env core.x=HOME push",
+      "git --attr-source HEAD push",
+      "git --git-dir /tmp/repo push",
+      "echo '[core] pager = sh -c \"git push\"' >> .git/config; git log -1",
+      "echo 'git push' | tee x.sh; sh x.sh",
+      "echo 'git push' > .gi''t/h''ooks/pre-commit; git commit -m x",
+      "echo 'git push' > .GIT/HOOKS/pre-commit; git commit -m x",
+      "echo 'git push' > .g*/h*/pre-commit; git commit -m x",
+      "D=.gi; echo 'git push' > ${D}t/h*/pre-commit; git commit -m x",
+      "cd .gi''t/h''ooks; echo 'git push' > pre-commit; git commit -m x",
+      "cd .g*/h*s; echo 'git push' | tee pre-commit; git commit -m x",
+    ];
+    for (const command of acts) must(checkCommand(command, { project }).outward.length > 0, `should block: ${JSON.stringify(command)}`);
+    for (const command of ["echo hi > out.txt", "cat > docs/x.md <<'EOF'\nrm the old file\nEOF", "bash -c 'echo hi > out.txt'"]) must(!checkCommand(command, { project, level: "L0" }).ok, `L0 should block a write by redirect: ${JSON.stringify(command)}`);
+    must(checkCommand("grep -rn x src 2>/dev/null 1>&2", { project, level: "L0" }).ok, "L0 should allow a redirect that writes no file");
+    // Hostile input must stay fast, and must never end as a crash, which a hook reads as allowed.
+    const started = Date.now();
+    for (const command of [`x 'git${" -c".repeat(60)} status'`, `x 'git${" --a".repeat(60)} status'`, `x '${" -git".repeat(20000)}'`]) must(checkCommand(command, { project }).ok, "an option list without an act should be allowed");
+    checkCommand(`echo a${" ".repeat(100000)}b`, { project });
+    must(Date.now() - started < 2000, `hostile input took ${Date.now() - started} ms`);
+    must(!checkCommand(`bash -c '${"a; ".repeat(160000)}git push'`, { project }).ok, "a very long script should still be checked");
+    must(!checkCommand(`${"$(".repeat(20000)}git push`, { project }).ok, "very deep nesting should still be checked");
+    must(!checkCommand(["bash", "-c", "git push"], { project }).ok, "an argument list that runs a shell should block");
+    must(!checkCommand("git -C repo commit -m x", { project, level: "L0" }).ok, "L0 commit in another folder should block");
+    must(!checkCommand("grep x a.md && rm a.md", { project, level: "L0" }).ok, "L0 delete after a search should block");
+
     const none = fs.mkdtempSync(path.join(project, "none-"));
     fs.mkdirSync(path.join(none, "knowledge"));
     fs.writeFileSync(path.join(none, "knowledge", "adoption.md"), "Protected: none detected (list paths)\n");
@@ -205,6 +531,8 @@ function runCheck() {
     must(allowedCli.status === 0, `CLI allow failed: ${allowedCli.stdout} ${allowedCli.stderr}`);
     must(!checkHook({ cwd: project, tool_name: "Bash", tool_input: { command: "git push origin main" } }).ok, "Claude Bash hook should block push");
     must(checkHook({ cwd: project, tool_name: "Bash", tool_input: { command: "git push" } }, { level: "L2" }).ok, "L2 hook push should allow");
+    must(!checkHook({ cwd: project, tool_name: "shell", tool_input: { command: ["git", "push", "origin", "main"] } }).ok, "a hook command given as a list of words should block push");
+    must(checkHook({ cwd: project, tool_name: "shell", tool_input: { command: ["git", "commit", "-m", "then git push"] } }).ok, "a hook command given as a list should keep its word borders");
     must(!checkHook({ cwd: project, tool_name: "Write", tool_input: { file_path: path.join(project, "docs", "adr", "0001.md") } }).ok, "Claude Write hook should block protected path");
     must(checkHook({ cwd: project, tool_name: "Write", tool_input: { file_path: path.join(project, "src", "app.js") } }).ok, "Claude Write hook should allow normal path");
     must(checkHook({ cwd: project, tool_name: "Read", tool_input: { file_path: path.join(project, "docs", "adr", "0001.md") } }).skipped, "Read tool should be skipped by guard hook");

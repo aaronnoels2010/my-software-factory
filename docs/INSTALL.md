@@ -158,7 +158,11 @@ Flags: `--name`, `--verify`, `--run-verify`, `--json`, `--check`.
 the session level (L0 write, L1 local commit, L2 outward), writes to paths
 listed under `Protected:` in `knowledge/adoption.md` (globs or prefixes; `none`
 ignored), and arguments that look like secrets. L1 blocks push, merge, deploy
-and publish. `--path FILE` checks one write target; otherwise pass the command
+and publish. Text that only names an act passes in a commit message, a search or
+a todo note. It stays blocked in an argument of a command that could run it, such
+as `npx` or `python3 -c`, and on a line with a function, a group or a
+substitution, or with a script that the line writes and runs.
+`--path FILE` checks one write target; otherwise pass the command
 after `--`. Exit status 2 means blocked; `--json` prints the decision.
 `--hook` reads the tool event from stdin and blocks shell commands, file
 writes and Codex `apply_patch` targets through the same checks; the installer
