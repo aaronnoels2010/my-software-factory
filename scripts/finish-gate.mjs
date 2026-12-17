@@ -1,0 +1,458 @@
+#!/usr/bin/env node
+// Finish gate: when an agent ends a turn in which files changed, send it back
+// one time if the result block is missing or wrong, or if a knowledge page went
+// stale. It adopts a repository that is not adopted yet. Any error lets the
+// agent finish. FACTORY_FINISH_GATE=off switches it off.
+// Usage (hook JSON on stdin):
+//   node scripts/finish-gate.mjs --start claude|codex|copilot|opencode
+//   node scripts/finish-gate.mjs --end claude|codex|copilot|opencode
+//   node scripts/finish-gate.mjs --check
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { factoryHome } from "./workspace-store.mjs";
+
+const STATE_DAYS = 30;
+// In the nudge itself, because an agent may not read outside its project.
+const BLOCK = `Outcome: done | blocked | candidate | answered
+Chain: <the factory skills that name this kind of work, never none; a direct edit is implementing-changes>
+Tiers used: <T1, T2 or T3 for the size of the work, never none; retries>
+Evidence: <command -> exit 0; without it the outcome is not done>
+Changed: <paths>
+Docs impact: <paths, or none and why>
+Assumed: <decisions, or none>
+Blocked: <what would unblock it, or none>
+Not verified: <what did not run, or none>
+Learned: <fact for the next session, or none>`;
+// Work that wakes the agent up again. A background shell is not in the list,
+// because a dev server would keep the gate silent for the whole session.
+const WAITS = new Set(["subagent", "workflow", "teammate", "cloud session", "MCP task"]);
+// Evals and agents make throwaway repositories here.
+const NEVER_ADOPT = [os.tmpdir(), "/tmp"];
+// Other tools write these while the agent only answers a question.
+const TOOL_STATE = /(^|\/)(\.omc|\.omo|\.remember|\.DS_Store)(\/|$)/;
+
+function git(cwd, args) {
+  const run = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 5000, maxBuffer: 64 * 1024 * 1024 });
+  return run.status === 0 ? run.stdout : null;
+}
+
+const real = (file) => {
+  try { return fs.realpathSync(file); } catch { return path.resolve(file); }
+};
+
+// The commit, and a hash of every file that differs from it.
+function snapshot(root) {
+  const status = git(root, ["status", "--porcelain", "-z", "--untracked-files=all"]);
+  if (status === null) throw new Error("git status failed");
+  const hash = crypto.createHash("sha1");
+  for (const entry of status.split("\0")) {
+    const name = entry.slice(3);
+    if (!name || TOOL_STATE.test(name)) continue;
+    const stat = fs.statSync(path.join(root, name), { throwIfNoEntry: false });
+    hash.update(`${entry}:${stat?.size}:${stat?.mtimeMs}\0`);
+  }
+  return { head: git(root, ["rev-parse", "HEAD"])?.trim() ?? "", work: hash.digest("hex") };
+}
+
+async function stalePages(root) {
+  const { scanKnowledge } = await import("./doctor.mjs");
+  return scanKnowledge(root).staleRefs;
+}
+
+function stateFile(session, root, env) {
+  const id = crypto.createHash("sha1").update(`${session}\0${root}`).digest("hex").slice(0, 16);
+  return path.join(factoryHome(env), "gate", `${id}.json`);
+}
+
+function load(file) {
+  try { return { ...JSON.parse(fs.readFileSync(file, "utf8")), savedAt: fs.statSync(file).mtimeMs }; } catch { return null; }
+}
+
+function save(file, now, stale) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ...now, stale }));
+}
+
+function locate({ session, cwd }, env) {
+  const root = session && cwd ? git(cwd, ["rev-parse", "--show-toplevel"])?.trim() : "";
+  return root ? { root, file: stateFile(session, root, env) } : null;
+}
+
+export async function startTurn(input, { env = process.env } = {}) {
+  const place = locate(input, env);
+  // Compaction can happen in the middle of a turn, so it keeps the state.
+  if (!place || (input.source === "compact" && fs.existsSync(place.file))) return;
+  save(place.file, snapshot(place.root), await stalePages(place.root));
+  const oldest = Date.now() - STATE_DAYS * 24 * 60 * 60 * 1000;
+  const dir = path.dirname(place.file);
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name);
+    if (fs.statSync(file).mtimeMs < oldest) fs.rmSync(file, { force: true });
+  }
+}
+
+// Adopt when the agent worked here. A commit that a remote branch already has
+// came in with a pull, and one older than the last look with a branch switch.
+function mayAdopt(root, before, now, neverAdopt) {
+  const inside = (dir) => `${real(root)}/`.startsWith(`${real(dir)}/`);
+  if (neverAdopt.some(inside) || real(root) === real(os.homedir())) return false;
+  if (git(root, ["config", "--type=bool", "factory.adopt"])?.trim() === "false") return false;
+  if (now.work !== before.work) return true;
+  const committed = Number(git(root, ["log", "-1", "--format=%ct"]));
+  return committed >= Math.floor(before.savedAt / 1000) && !git(root, ["branch", "-r", "--contains", "HEAD"])?.trim();
+}
+
+async function adopt(root) {
+  const { adoptRepo } = await import("./adopt-repo.mjs");
+  const { created, updated, verify } = adoptRepo({ project: root });
+  return [
+    `The factory adopted this repository, because files changed in it. Created or updated: ${[...created, ...updated].join(", ")}.`,
+    `Tell the user about it. Check that the Verify line in knowledge/adoption.md is right (now: ${verify}).`,
+    created.some((item) => item.includes("pre-push")) && "The git pre-push hook refuses every push at level L1, also one that the user types. The user can set Level: L2 in knowledge/adoption.md, or run the push with FACTORY_LEVEL=L2.",
+  ].filter(Boolean).join(" ");
+}
+
+// What the agent must still do, or "" when it can finish.
+export async function endTurn(input, { env = process.env, neverAdopt = NEVER_ADOPT } = {}) {
+  const place = input.waiting ? null : locate(input, env);
+  if (!place) return { nudge: "" };
+  const { root, file } = place;
+  const before = load(file);
+  let now = snapshot(root);
+  if (before && before.head === now.head && before.work === now.work) return { nudge: "" };
+  const items = [];
+  const judge = before && !input.again;
+  let adopted = fs.existsSync(path.join(root, "knowledge", "adoption.md"));
+  if (judge && !adopted && mayAdopt(root, before, now, neverAdopt)) {
+    items.push(await adopt(root));
+    adopted = true;
+    now = snapshot(root);
+  }
+  const allStale = await stalePages(root);
+  if (judge && adopted) {
+    const stale = allStale.filter((line) => !before.stale.includes(line));
+    if (stale.length) items.push(`These knowledge pages went stale in this turn: ${stale.slice(0, 8).join("; ")}. Read each page, correct it if the change made it wrong, then refresh its hash (git hash-object FILE, first 12 characters).`);
+    const { check } = await import("./check-report.mjs");
+    const problems = input.reply ? check(input.reply) : [];
+    if (problems.length) items.push(`The result block at the end of the reply is missing or wrong: ${problems.slice(0, 4).join("; ")}. Use all ten fields, one per line, with true values:\n${BLOCK}`);
+  }
+  save(file, now, allStale);
+  return { nudge: items.length ? `Finish gate: files changed in this turn, and this is not complete yet.\n${items.map((item) => `- ${item}`).join("\n")}\nDo this now, then give your final reply again with the result block. The gate does not ask a second time.` : "" };
+}
+
+// Copilot gives the path of its event log, not the reply.
+function lastReply(transcript) {
+  if (!transcript || !fs.existsSync(transcript)) return null;
+  for (const line of fs.readFileSync(transcript, "utf8").split("\n").reverse()) {
+    if (!line.includes('"assistant.message"')) continue;
+    const { type, data } = JSON.parse(line);
+    if (type === "assistant.message" && data.content) return data.content;
+  }
+  return null;
+}
+
+export function readInput(harness, data) {
+  if (harness === "copilot") {
+    return { session: data.sessionId, cwd: data.cwd, source: data.source, reply: lastReply(data.transcriptPath), again: data.stop_hook_active === true, waiting: false };
+  }
+  return {
+    session: data.session_id,
+    cwd: data.cwd,
+    source: data.source,
+    reply: data.last_assistant_message ?? null,
+    again: data.stop_hook_active === true,
+    waiting: (data.background_tasks ?? []).some(({ type }) => WAITS.has(type)),
+  };
+}
+
+const VALID = [
+  "Outcome:       done",
+  "Chain:         implementing-changes -> verifying-changes",
+  "Tiers used:    T2/factory-t2, 0 retries",
+  "Evidence:      node check.mjs -> exit 0",
+  "Changed:       src/a.js",
+  "Docs impact:   none, because the change is internal",
+  "Assumed:       none",
+  "Blocked:       none",
+  "Not verified:  none",
+  "Learned:       none",
+].join("\n");
+
+async function runCheck() {
+  const problems = [];
+  const must = (ok, message) => {
+    if (!ok) problems.push(message);
+  };
+  const temp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "factory-finish-gate-check-"));
+  const env = { ...process.env, FACTORY_HOME: path.join(temp, "home"), FACTORY_FINISH_GATE: "" };
+  const git = (project, ...args) => {
+    const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: project, encoding: "utf8" });
+    if (run.status !== 0) throw new Error(`git ${args[0]}: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+  const blob = (text) => crypto.createHash("sha1").update(`blob ${Buffer.byteLength(text)}\0${text}`).digest("hex").slice(0, 12);
+  const makeRepo = (name, adopted = true) => {
+    const project = path.join(temp, name);
+    fs.mkdirSync(path.join(project, "src"), { recursive: true });
+    fs.writeFileSync(path.join(project, "src", "a.js"), "1\n");
+    fs.writeFileSync(path.join(project, "src", "b.js"), "1\n");
+    if (adopted) {
+      fs.mkdirSync(path.join(project, "knowledge"));
+      fs.writeFileSync(path.join(project, "knowledge", "adoption.md"), "Level: L1\n");
+      fs.writeFileSync(path.join(project, "knowledge", "a.md"), `Basis: src/a.js@${blob("1\n")}\n`);
+      fs.writeFileSync(path.join(project, "knowledge", "b.md"), "Basis: src/b.js@000000000000\n");
+    }
+    git(project, "init", "-q");
+    git(project, "add", ".");
+    git(project, "commit", "-qm", "init");
+    return project;
+  };
+  const edit = (project, file, text) => fs.writeFileSync(path.join(project, file), text);
+  // The fixtures live in the temp folder, where the gate never adopts by default.
+  const turn = (project, extra = {}) => endTurn({ session: "s1", cwd: project, reply: "Done.", ...extra }, { env, neverAdopt: [] });
+  const start = (project, extra = {}) => startTurn({ session: "s1", cwd: project, ...extra }, { env });
+  try {
+    const repo = makeRepo("repo");
+    await start(repo);
+    must((await turn(repo)).nudge === "", "a turn without changes should end silently");
+    edit(repo, "src/new.js", "1\n");
+    const missing = (await turn(repo)).nudge;
+    must(missing.includes("missing or wrong") && !missing.includes("knowledge/"), `a change without a result block should nudge for the block only: ${missing}`);
+    const fields = JSON.parse(fs.readFileSync(new URL("./report-schema.json", import.meta.url), "utf8")).fields.map(({ label }) => label);
+    must(fields.length === 10 && fields.every((field) => missing.includes(`${field}:`)), `the nudge should name every field of the block: ${missing}`);
+    must((await turn(repo)).nudge === "", "the same change should not nudge two times");
+    edit(repo, "src/new.js", "2\n");
+    must((await turn(repo, { reply: `Text.\n\n\`\`\`text\n${VALID}\n\`\`\`` })).nudge === "", "a valid result block should end silently");
+    edit(repo, "src/new.js", "3\n");
+    const wrong = (await turn(repo, { reply: VALID.replace("-> exit 0", "ran") })).nudge;
+    must(wrong.includes("Evidence"), `a wrong block should name the wrong field: ${wrong}`);
+    edit(repo, "src/new.js", "4\n");
+    must((await turn(repo, { again: true })).nudge === "", "a turn that a nudge started should always end");
+    must((await turn(repo)).nudge === "", "the repair turn should count as seen");
+    edit(repo, "src/new.js", "5\n");
+    must((await turn(repo, { waiting: true })).nudge === "", "a turn that waits for agents should end silently");
+    must((await turn(repo)).nudge !== "", "the change should still count after the wait");
+    edit(repo, "src/new.js", "6\n");
+    must((await turn(repo, { reply: null })).nudge === "", "an unknown reply should not be judged");
+
+    edit(repo, "src/a.js", "2\n");
+    const stale = (await turn(repo, { reply: VALID })).nudge;
+    must(stale.includes("knowledge/a.md") && stale.includes("src/a.js"), `a page that went stale should be named: ${stale}`);
+    must(!stale.includes("knowledge/b.md"), "a page that was stale before should not be named");
+    must(!stale.includes("missing or wrong"), "a valid block should not be mentioned");
+
+    const noise = makeRepo("noise");
+    edit(noise, ".gitignore", "*.log\n");
+    await start(noise);
+    edit(noise, "out.log", "1\n");
+    fs.mkdirSync(path.join(noise, "src", ".omc"));
+    edit(noise, "src/.omc/state.json", "{}\n");
+    edit(noise, ".DS_Store", "x");
+    must((await turn(noise)).nudge === "", "ignored files and the state of other tools are not a change");
+
+    const commits = makeRepo("commits");
+    await start(commits);
+    edit(commits, "src/b.js", "2\n");
+    git(commits, "commit", "-qam", "change");
+    must((await turn(commits)).nudge.includes("result block"), "a change that was committed in the turn should count");
+
+    const compact = makeRepo("compact");
+    await start(compact);
+    edit(compact, "src/b.js", "2\n");
+    await start(compact, { source: "compact" });
+    must((await turn(compact)).nudge !== "", "a start after compaction should keep the first state");
+    edit(compact, "src/b.js", "3\n");
+    await start(compact, { source: "resume" });
+    must((await turn(compact)).nudge === "", "a resumed session should start from the present state");
+
+    const late = makeRepo("late");
+    edit(late, "src/b.js", "2\n");
+    must((await turn(late)).nudge === "", "a session without a start state should end silently");
+    edit(late, "src/b.js", "3\n");
+    must((await turn(late)).nudge !== "", "the first end should save a state");
+    must((await turn(late, { session: "other" })).nudge === "", "each session should have its own state");
+    edit(late, "src/b.js", "4\n");
+    must((await turn(path.join(late, "src"))).nudge !== "", "a subfolder should count as its repository");
+
+    const damaged = makeRepo("damaged");
+    await start(damaged);
+    const gateDir = path.join(env.FACTORY_HOME, "gate");
+    for (const name of fs.readdirSync(gateDir)) fs.writeFileSync(path.join(gateDir, name), "{");
+    edit(damaged, "src/b.js", "2\n");
+    must((await turn(damaged)).nudge === "", "a damaged state should count as no state");
+    edit(damaged, "src/b.js", "3\n");
+    must((await turn(damaged)).nudge !== "", "a damaged state should be replaced");
+
+    // Adoption.
+    const fresh = makeRepo("fresh", false);
+    await start(fresh);
+    must((await turn(fresh)).nudge === "" && !fs.existsSync(path.join(fresh, "knowledge")), "a repository without changes should not be adopted");
+    edit(fresh, "src/b.js", "2\n");
+    const adopted = (await turn(fresh, { reply: VALID })).nudge;
+    must(adopted.includes("adopted") && adopted.includes("knowledge/adoption.md") && adopted.includes("pre-push"), `the nudge should tell about the adoption: ${adopted}`);
+    must(fs.existsSync(path.join(fresh, "knowledge", "adoption.md")) && fs.existsSync(path.join(fresh, "AGENTS.md")) && fs.existsSync(path.join(fresh, ".git", "hooks", "pre-push")), "a changed repository should be adopted in full");
+    must((await turn(fresh)).nudge === "", "the files of the adoption should not count as a new change");
+    const pulled = makeRepo("pulled", false);
+    const clone = path.join(temp, "clone");
+    git(temp, "clone", "-q", pulled, clone);
+    await start(clone);
+    edit(pulled, "src/b.js", "2\n");
+    git(pulled, "commit", "-qam", "change");
+    git(clone, "pull", "-q");
+    await turn(clone);
+    must(!fs.existsSync(path.join(clone, "knowledge")), "a pull alone should not adopt a repository");
+    edit(clone, "src/b.js", "3\n");
+    git(clone, "commit", "-qam", "own");
+    await turn(clone);
+    must(fs.existsSync(path.join(clone, "knowledge", "adoption.md")), "an own commit should adopt a repository");
+    const switched = makeRepo("switched", false);
+    git(switched, "checkout", "-qb", "old");
+    git(switched, "commit", "-q", "--allow-empty", "-m", "old");
+    git(switched, "checkout", "-q", "-");
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await start(switched);
+    git(switched, "checkout", "-q", "old");
+    await turn(switched);
+    must(!fs.existsSync(path.join(switched, "knowledge")), "a switch to an old branch should not adopt a repository");
+    const declined = makeRepo("declined", false);
+    git(declined, "config", "factory.adopt", "false");
+    await start(declined);
+    edit(declined, "src/b.js", "2\n");
+    must((await turn(declined)).nudge === "" && !fs.existsSync(path.join(declined, "knowledge")), "factory.adopt=false should keep a repository out");
+    const scratch = makeRepo("scratch", false);
+    await start(scratch);
+    edit(scratch, "src/b.js", "2\n");
+    must((await endTurn({ session: "s1", cwd: scratch, reply: "Done." }, { env })).nudge === "" && !fs.existsSync(path.join(scratch, "knowledge")), "a repository in the temp folder should not be adopted");
+
+    const plain = path.join(temp, "plain");
+    fs.mkdirSync(plain);
+    await start(plain);
+    edit(plain, "x.js", "1\n");
+    must((await turn(plain)).nudge === "", "a folder without git should end silently");
+    must((await endTurn({}, { env })).nudge === "", "empty input should end silently");
+
+    // What each harness sends.
+    const agentTask = { type: "subagent", status: "running" };
+    const claude = readInput("claude", { session_id: "x", cwd: "/r", last_assistant_message: "Hi", stop_hook_active: true, background_tasks: [agentTask], source: "compact" });
+    must(claude.session === "x" && claude.cwd === "/r" && claude.reply === "Hi" && claude.again === true && claude.waiting === true && claude.source === "compact", `claude input wrong: ${JSON.stringify(claude)}`);
+    must(readInput("claude", { background_tasks: [{ type: "shell", status: "running" }] }).waiting === false, "a background shell is not a waiting agent");
+    must(readInput("codex", { session_id: "x", last_assistant_message: null }).reply === null, "codex without a reply should give null");
+
+    const transcript = path.join(temp, "events.jsonl");
+    const said = (content) => JSON.stringify({ type: "assistant.message", data: { content } });
+    fs.writeFileSync(transcript, [said("First"), said("Last"), said(""), '{"type":"session.info","data":{}}', ""].join("\n"));
+    const copilot = readInput("copilot", { sessionId: "y", cwd: "/r", transcriptPath: transcript, stop_hook_active: false, source: "new" });
+    must(copilot.session === "y" && copilot.reply === "Last" && copilot.again === false && copilot.waiting === false, `copilot input wrong: ${JSON.stringify(copilot)}`);
+    must(readInput("copilot", { sessionId: "y", transcriptPath: path.join(temp, "absent") }).reply === null, "copilot without a transcript should give null");
+
+    // The OpenCode plugin, with a stand-in for OpenCode.
+    const { default: plugin } = await import("./finish-gate-opencode.mjs");
+    const open = makeRepo("open");
+    const sent = [];
+    let idle;
+    let begin;
+    const sessions = { main: { location: { directory: open } }, child: { parentID: "main", location: { directory: open } }, far: { location: { directory: commits } } };
+    const saved = { home: process.env.FACTORY_HOME, gate: process.env.FACTORY_FINISH_GATE };
+    process.env.FACTORY_HOME = env.FACTORY_HOME;
+    process.env.FACTORY_FINISH_GATE = "";
+    try {
+      await plugin.setup({
+        location: { directory: open },
+        event: { subscribe: async function* () { for (;;) yield await new Promise((resolve) => { begin = (sessionID) => resolve({ type: "session.execution.started", data: { sessionID } }); }); } },
+        session: {
+          hook: async (name, run) => { if (name === "experimental.idle") idle = run; },
+          get: async ({ sessionID }) => sessions[sessionID],
+          context: async () => [{ type: "assistant", content: [{ type: "reasoning", text: "Hm" }, { type: "text", text: "Done." }] }],
+          synthetic: async (message) => { sent.push(message); },
+        },
+      });
+      begin("main");
+      const states = () => fs.readdirSync(path.join(env.FACTORY_HOME, "gate")).length;
+      const had = states();
+      for (let i = 0; i < 100 && states() === had; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      edit(open, "src/b.js", "2\n");
+      await idle({ sessionID: "child", background: [] });
+      await idle({ sessionID: "far", background: [] });
+      await idle({ sessionID: "main", background: [{}] });
+      must(sent.length === 0, `child sessions, other folders and waiting sessions should not get a nudge: ${JSON.stringify(sent)}`);
+      await idle({ sessionID: "main", background: [] });
+      must(sent.length === 1 && sent[0].sessionID === "main" && sent[0].text.includes("result block"), `opencode should get one message: ${JSON.stringify(sent)}`);
+      edit(open, "src/b.js", "3\n");
+      await idle({ sessionID: "main", background: [] });
+      must(sent.length === 1, "the repair turn should end in opencode");
+      edit(open, "src/b.js", "4\n");
+      await idle({ sessionID: "main", background: [] });
+      must(sent.length === 2, "a later change should get a new message in opencode");
+      begin("main");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      edit(open, "src/b.js", "5\n");
+      await idle({ sessionID: "main", background: [] });
+      must(sent.length === 3, "a repair that the user stopped should not excuse the next turn");
+    } finally {
+      for (const [key, value] of [["FACTORY_HOME", saved.home], ["FACTORY_FINISH_GATE", saved.gate]]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+
+    // The command line, as a harness calls it.
+    const self = fileURLToPath(import.meta.url);
+    const call = (mode, harness, input, more = {}) => spawnSync(process.execPath, [self, mode, harness], { encoding: "utf8", input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...more } });
+    const cli = makeRepo("cli");
+    const hook = { session_id: "c", cwd: cli, last_assistant_message: "Done.", stop_hook_active: false };
+    must(call("--start", "claude", hook).stdout.trim() === "{}", "a start should print an empty object");
+    edit(cli, "src/b.js", "2\n");
+    const off = call("--end", "claude", hook, { FACTORY_FINISH_GATE: "off" });
+    must(off.status === 0 && off.stdout.trim() === "{}", "the gate should be silent when it is off");
+    const blocked = call("--end", "claude", hook);
+    const answer = JSON.parse(blocked.stdout || "{}");
+    must(blocked.status === 0 && answer.decision === "block" && answer.reason.includes("result block"), `claude should get a block decision: ${blocked.stdout} ${blocked.stderr}`);
+    const broken = call("--end", "claude", "not json");
+    must(broken.status === 0 && broken.stdout.trim() === "{}", "bad input should let the agent finish");
+    edit(cli, "src/b.js", "3\n");
+    const started = Date.now();
+    call("--end", "codex", hook);
+    must(Date.now() - started < 1000, `the gate took ${Date.now() - started} ms`);
+  } catch (error) {
+    problems.push("exception: " + (error.stack || error));
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+  if (problems.length) {
+    for (const problem of problems) console.error("finish-gate --check: FAIL " + problem);
+    return 1;
+  }
+  console.log("finish-gate --check: ok - change detection, result block, stale pages, one nudge, adoption, harness input and CLI fixtures pass");
+  return 0;
+}
+
+async function main(argv) {
+  const [mode, harness] = argv;
+  if (mode === "--check") return runCheck();
+  if (mode !== "--start" && mode !== "--end") {
+    console.log("usage: node scripts/finish-gate.mjs --start HARNESS | --end HARNESS | --check");
+    return 0;
+  }
+  let answer = {};
+  try {
+    if (process.env.FACTORY_FINISH_GATE !== "off") {
+      const input = readInput(harness, JSON.parse(fs.readFileSync(0, "utf8")));
+      if (mode === "--start") await startTurn(input);
+      else {
+        const { nudge } = await endTurn(input);
+        if (nudge) answer = { decision: "block", reason: nudge };
+      }
+    }
+  } catch (error) {
+    // The gate must never hold a session.
+    process.stderr.write(`finish-gate: skipped (${error.message})\n`);
+  }
+  console.log(JSON.stringify(answer));
+  return 0;
+}
+
+if (process.argv[1]?.endsWith("finish-gate.mjs")) process.exitCode = await main(process.argv.slice(2));

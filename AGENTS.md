@@ -198,7 +198,9 @@ Every reply ends with the result block from `scripts/report-schema.json`:
 `Outcome`, `Chain`, `Tiers used`, `Evidence`, `Changed`, `Docs impact`,
 `Assumed`, `Blocked`, `Not verified`, `Learned`. Outcome is `done`, `blocked`,
 `candidate` or `answered`. Run `node scripts/check-report.mjs <file>` on the
-block before you ship the reply. The template and rules are in
+block before you ship the reply. The finish gate (`scripts/finish-gate.mjs`)
+checks it when files changed, sends you back one time when it is wrong, and
+adopts a repository that has no `knowledge/adoption.md`. The template and rules are in
 `skills/orchestrating-factory/references/result-envelope.md`.
 
 ## Skills

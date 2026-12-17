@@ -28,6 +28,8 @@ jobs:
         run: node scripts/evidence.mjs --check
       - name: Context index fixtures
         run: node scripts/context-index.mjs --check
+      - name: Finish gate fixtures
+        run: node scripts/finish-gate.mjs --check
       - name: Status fixtures
         run: node scripts/status.mjs --check
       - name: Doctor fixtures

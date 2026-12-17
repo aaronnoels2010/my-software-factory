@@ -1,7 +1,7 @@
 # Adoption: an-software-factory
 
 Stack:        Markdown skills; Node 24 (ESM); no build tool
-Verify:       node scripts/check-report.mjs --check && node scripts/check-skills.mjs && node scripts/handoff.mjs --check && node scripts/adopt-repo.mjs --check && node scripts/guard.mjs --check && node scripts/run-record.mjs --check && node scripts/memory.mjs --check && node scripts/context.mjs --check && node scripts/todo.mjs --check && node scripts/goal.mjs --check && node scripts/memory-prime.mjs --check && node scripts/status.mjs --check && node scripts/harness-smoke.mjs --check && node scripts/skill-eval.mjs --check && node scripts/knowledge-mcp.mjs --check && node scripts/repo-map-scan.mjs --check && node scripts/agents.mjs --check && node scripts/agents.mjs verify && node scripts/install.mjs --check && node scripts/doctor.mjs --check
+Verify:       node scripts/check-report.mjs --check && node scripts/check-skills.mjs && node scripts/handoff.mjs --check && node scripts/adopt-repo.mjs --check && node scripts/guard.mjs --check && node scripts/finish-gate.mjs --check && node scripts/run-record.mjs --check && node scripts/memory.mjs --check && node scripts/context.mjs --check && node scripts/todo.mjs --check && node scripts/goal.mjs --check && node scripts/memory-prime.mjs --check && node scripts/status.mjs --check && node scripts/harness-smoke.mjs --check && node scripts/skill-eval.mjs --check && node scripts/knowledge-mcp.mjs --check && node scripts/repo-map-scan.mjs --check && node scripts/agents.mjs --check && node scripts/agents.mjs verify && node scripts/install.mjs --check && node scripts/doctor.mjs --check
 Baseline:     pass - "check-skills: ok - 28 skill(s)" on 2026-12-10
 Level:        L1
 Protected:    none

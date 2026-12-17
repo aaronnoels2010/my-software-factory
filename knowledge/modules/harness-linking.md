@@ -25,6 +25,7 @@ Depended on by: nothing
 | The doctor fails on a missing canonical file, manifest, skill placement, instruction block, MCP entry, session priming, guard hook, stale knowledge hash or unwritable memory, context, todo, goal or evidence store or context-index folder; `--fix` re-applies the install and re-checks | `scripts/doctor.mjs --check` |
 | The installer registers `guard.mjs --hook` once per harness (Claude Code and Codex `PreToolUse`, Gemini `BeforeTool`) and removes those hooks on uninstall; the doctor verifies them | `scripts/install.mjs --check`, `scripts/doctor.mjs --check` |
 | `adopt-repo.mjs` installs executable `pre-commit` (`--staged`) and `pre-push` guards in a git repo, is idempotent, and leaves existing user hooks untouched | `scripts/adopt-repo.mjs --check` |
+| The installer registers the finish gate once per harness (Claude Code, Codex, Copilot, OpenCode) and removes it on uninstall; the doctor verifies it | `scripts/install.mjs --check`, `scripts/doctor.mjs --check` |
 | The managed block and guide mention `guard.mjs`, memory prune/compact and context TTL/expiry, and the installer's fixtures assert those lines | `scripts/install.mjs --check` |
 | `--update` snapshots `memory/`, `context/`, `todo/`, `goal/`, `evidence/` and `context-index/`, fast-forwards the source checkout, reinstalls and runs the doctor | `scripts/install.mjs --check` |
 
@@ -37,4 +38,4 @@ Depended on by: nothing
 - Codex SessionStart hooks must be trusted once with `/hooks` before they run; the installer prints that reminder.
 - Cursor keeps user rules in its settings, and Continue and Qwen have no global instruction file; they receive skills (Cursor also MCP) but no managed block.
 
-Basis: scripts/link-skills.sh@f9556a2624e3, scripts/check-links.mjs@c9021a2a3458, scripts/install.mjs@33d06770de61, scripts/doctor.mjs@189dee9b6650, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/handoff.mjs@534a2099905f, scripts/adopt-repo.mjs@6a986bbdebbf, scripts/guard.mjs@db8fbd91cabf, scripts/status.mjs@54f274cbc2f9, scripts/harness-smoke.mjs@00c95ef86b09
+Basis: scripts/link-skills.sh@f9556a2624e3, scripts/check-links.mjs@c9021a2a3458, scripts/install.mjs@b17d374983e1, scripts/doctor.mjs@a2f8e3f14611, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/handoff.mjs@534a2099905f, scripts/adopt-repo.mjs@089d5cf28e59, scripts/guard.mjs@db8fbd91cabf, scripts/status.mjs@54f274cbc2f9, scripts/harness-smoke.mjs@00c95ef86b09

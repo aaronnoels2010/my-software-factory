@@ -25,7 +25,14 @@ Invariants:
   `.gitignore`.
 - Executable `.git/hooks/pre-commit` and `.git/hooks/pre-push` call
   `guard.mjs --staged` and `guard.mjs --pre-push`; re-adoption is idempotent,
-  and an existing hook without the factory marker is left untouched.
+  and an existing hook without the factory marker is left untouched. In a linked
+  worktree they go to the shared `.git/hooks`, and each hook checks the worktree
+  in which git runs it.
+- A link at a path that adoption writes (`AGENTS.md`, `.repo-map.jsonc`,
+  `knowledge/`) is followed only when it stays in the repository. Otherwise
+  adoption stops before the first write.
+- The finish gate runs adoption without a person; see
+  `knowledge/modules/finish-gate.md`.
 - With `--run-verify`, the detected verify command runs once and its result is
   recorded in the baseline.
 - `knowledge/adoption.md` records `Level: L1` and `Protected:`; the managed
@@ -46,4 +53,4 @@ Gotchas:
 - `guard.mjs` reads `Level:` and `Protected:` from `knowledge/adoption.md`; an
   edited line changes enforcement immediately.
 
-Basis: scripts/adopt-repo.mjs@6a986bbdebbf, scripts/guard.mjs@db8fbd91cabf, skills/adopting-repos/SKILL.md@dfed1322bc64
+Basis: scripts/adopt-repo.mjs@089d5cf28e59, scripts/guard.mjs@db8fbd91cabf, skills/adopting-repos/SKILL.md@dfed1322bc64

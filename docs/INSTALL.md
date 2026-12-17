@@ -28,7 +28,9 @@ It needs no shell, no git and no dependency. It:
    `additionalContext`; Codex requires trusting the hook once with `/hooks`.
 6. Adds guard hooks for Claude Code (PreToolUse), Codex (PreToolUse) and Gemini
    (BeforeTool) that call `guard.mjs --hook` before shell and file-write tools.
-7. Writes `~/.factory/install-manifest.json` for `--uninstall`.
+7. Adds the finish gate for Claude Code, Codex, Copilot and OpenCode (see
+   [Finish gate](#finish-gate)).
+8. Writes `~/.factory/install-manifest.json` for `--uninstall`.
 
 Reinstall is safe: it replaces `scripts/`, `skills/`, `knowledge/`, `evals/`
 and `docs/` and removes skills the new version no longer ships. It keeps
@@ -41,7 +43,7 @@ and `docs/` and removes skills the new version no longer ships. It keeps
 | `--link` | Symlink skill folders instead of copying them. |
 | `--skip-mcp` | Do not register the MCP server. |
 | `--skip-verify` | Do not run `check-skills.mjs` after install. |
-| `--uninstall` | Remove placements, managed instruction blocks, MCP entries, priming hooks and guard hooks; keep `memory/`, `context/`, `todo/`, `goal/`, `evidence/` and `context-index/`. |
+| `--uninstall` | Remove placements, managed instruction blocks, MCP entries, priming hooks, guard hooks and the finish gate; keep `memory/`, `context/`, `todo/`, `goal/`, `evidence/` and `context-index/`. |
 | `--update` | Snapshot `memory/`, `context/`, `todo/`, `goal/`, `evidence/` and `context-index/` into `~/.factory/backups/`, run `git pull --ff-only` in the source checkout when present, reinstall and run the doctor. |
 | `--dry-run` | Print the plan and write nothing. |
 | `--check` | Run the installer self-test fixtures. |
@@ -95,13 +97,42 @@ node ~/.factory/scripts/doctor.mjs
 
 It checks Node 24+, the canonical copy and manifest, every skill placement,
 the managed instruction blocks, the MCP config entries, memory priming hooks,
-guard hooks, stale knowledge hashes, the evidence ledger and context index,
+guard hooks, the finish gate, stale knowledge hashes, the evidence ledger and context index,
 and whether the memory, context, todo, goal, evidence and context-index folders
 are writable. It exits 1 on a failure. `--json` prints the
 structured checks and `--home DIR` checks another home folder. `--fix`
 re-applies the install to restore placements, instruction blocks, MCP entries,
-priming hooks and guard hooks after drift, then re-checks. `--check` runs its
+priming hooks, guard hooks and the finish gate after drift, then re-checks. `--check` runs its
 own fixture self-test.
+
+## Finish gate
+
+When an agent ends a turn in which files changed, `finish-gate.mjs` looks at two
+things: the reply ends with a correct result block, and no knowledge page went
+stale in the turn. If something is wrong, it sends the agent back one time with
+the list. The second time the agent always finishes.
+
+**The gate adopts repositories.** When an agent changes files in a git
+repository without `knowledge/adoption.md`, the gate runs `adopt-repo.mjs` there.
+This writes `AGENTS.md`, `knowledge/` and `.repo-map.jsonc` and installs the git
+pre-commit and pre-push hooks. At level L1 the pre-push hook refuses every push,
+also your own. You can control this:
+
+```bash
+git config factory.adopt false       # never adopt this repository
+FACTORY_LEVEL=L2 git push            # one push from an adopted repository
+export FACTORY_FINISH_GATE=off       # no gate at all
+```
+
+`Level: L2` in `knowledge/adoption.md` allows each push from that repository, also
+by an agent.
+
+| Harness | Where | Note |
+| --- | --- | --- |
+| Claude Code | `~/.claude/settings.json` | `SessionStart` and `Stop` |
+| Codex | `~/.codex/hooks.json` | trust it once with `/hooks`; not proved in a live session |
+| Copilot | `~/.copilot/hooks/factory-finish-gate.json` | `sessionStart` and `agentStop` |
+| OpenCode | `~/.config/opencode/plugins/factory-finish-gate.js` | uses the hook `experimental.idle`, proved on 2.5.1 |
 
 ## Status and harness smoke
 

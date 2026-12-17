@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, cpSync, mkd
 import { join, resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { tmpdir, homedir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { digestMemory } from "./workspace-store.mjs";
 
 const FACTORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -255,6 +255,43 @@ function registerGuard(canonical, home, targets) {
   }
   return { lines, entries };
 }
+function registerGate(canonical, home, targets) {
+  const configured = new Set(targets.map((t) => t.harness));
+  const script = join(canonical, "scripts", "finish-gate.mjs").replace(/\\/g, "/");
+  const lines = [];
+  const entries = [];
+  const command = (mode, harness) => `node "${script}" ${mode} ${harness}`;
+  const add = (harness, file, entry, write) => {
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      write();
+      lines.push(`${harness}: finish gate in ${file}`);
+      entries.push({ harness, file, ...entry });
+    } catch (e) { lines.push(`${harness}: finish gate FAILED (${e.message})`); }
+  };
+  const addHook = (harness, file, event, mode, matcher) => add(harness, file, { kind: "hook", hook: event, value: script }, () => mergeHookJson(file, event, { ...matcher, hooks: [{ type: "command", command: command(mode, harness), timeout: 10 }] }, script));
+  if (configured.has("claude")) {
+    const file = join(home, ".claude", "settings.json");
+    addHook("claude", file, "SessionStart", "--start");
+    addHook("claude", file, "Stop", "--end");
+  }
+  if (configured.has("codex")) {
+    const file = join(home, ".codex", "hooks.json");
+    addHook("codex", file, "SessionStart", "--start", { matcher: "startup|resume|clear|compact|fork" });
+    addHook("codex", file, "Stop", "--end");
+  }
+  if (configured.has("copilot")) {
+    const file = join(home, ".copilot", "hooks", "factory-finish-gate.json");
+    const hook = (mode) => [{ type: "command", bash: command(mode, "copilot"), powershell: command(mode, "copilot"), timeoutSec: 10 }];
+    add("copilot", file, { kind: "file", value: script }, () => writeFileSync(file, JSON.stringify({ version: 1, hooks: { sessionStart: hook("--start"), agentStop: hook("--end") } }, null, 2) + "\n"));
+  }
+  if (configured.has("opencode")) {
+    const file = join(home, ".config", "opencode", "plugins", "factory-finish-gate.js");
+    const plugin = pathToFileURL(join(canonical, "scripts", "finish-gate-opencode.mjs")).href;
+    add("opencode", file, { kind: "file", value: plugin }, () => writeFileSync(file, `export { default } from ${JSON.stringify(plugin)};\n`));
+  }
+  return { lines, entries };
+}
 function registerMcp(canonical, home, noCli = false) {
   const server = join(canonical, "scripts", "knowledge-mcp.mjs");
   const lines = [];
@@ -356,14 +393,15 @@ function runInstall(opts = {}) {
   const mcp = registered.lines;
   const priming = registerPriming(canonical, home, targets);
   const guards = registerGuard(canonical, home, targets);
+  const gates = registerGate(canonical, home, targets);
   const manifestPath = join(canonical, "install-manifest.json");
-  writeFileSync(manifestPath, JSON.stringify({ version, installedAt: new Date().toISOString(), canonical, source: sourceRoot, placements, instructions, mcpFiles: registered.files, mcp, priming: priming.entries, guards: guards.entries }, null, 2) + "\n");
+  writeFileSync(manifestPath, JSON.stringify({ version, installedAt: new Date().toISOString(), canonical, source: sourceRoot, placements, instructions, mcpFiles: registered.files, mcp, priming: priming.entries, guards: guards.entries, gates: gates.entries }, null, 2) + "\n");
   let verifyOk = null;
   if (!opts.skipVerify) {
     const d = spawnSync(process.execPath, [join(canonical, "scripts", "check-skills.mjs")], { encoding: "utf8", timeout: 120000, maxBuffer: 1024 * 1024 });
     verifyOk = d.status === 0;
   }
-  return { canonical, targets: targets.map((t) => t.harness), placed, pruned, manifest: manifestPath, mcp, priming: priming.lines, guards: guards.lines, instructions, verifyOk, version };
+  return { canonical, targets: targets.map((t) => t.harness), placed, pruned, manifest: manifestPath, mcp, priming: priming.lines, guards: guards.lines, gates: gates.lines, instructions, verifyOk, version };
 }
 function runUninstall(opts = {}) {
   const home = resolve(opts.home || homedir());
@@ -382,6 +420,10 @@ function runUninstall(opts = {}) {
     }
     for (const entry of m.guards || []) {
       if (entry.kind === "hook") removeHookJson(entry.file, entry.hook || "PreToolUse", entry.value);
+    }
+    for (const entry of m.gates || []) {
+      if (entry.kind === "hook") removeHookJson(entry.file, entry.hook, entry.value);
+      else rmSync(entry.file, { force: true });
     }
   } catch { /* manifest unreadable: still remove the canonical copy */ }
   if (existsSync(canonical)) {
@@ -471,6 +513,9 @@ function runFixtures() {
     const digestPath = join(r1.canonical, "memory", "digest.md").replace(/\\/g, "/");
     check("install registers memory priming hooks and opencode digest instruction", JSON.stringify(claudeSettings.hooks?.SessionStart || "").includes("memory-prime.mjs") && JSON.stringify(geminiSettings.hooks?.SessionStart || "").includes("memory-prime.mjs") && JSON.stringify(codexHooks.hooks?.SessionStart || "").includes("memory-prime.mjs") && opencodeConfig.instructions.includes(digestPath) && existsSync(join(r1.canonical, "memory", "digest.md")), "priming");
     check("install registers Claude, Codex and Gemini guard hooks", JSON.stringify(claudeSettings.hooks?.PreToolUse || "").includes("guard.mjs") && JSON.stringify(claudeSettings.hooks?.PreToolUse || "").includes("--hook") && JSON.stringify(codexHooks.hooks?.PreToolUse || "").includes("guard.mjs") && JSON.stringify(codexHooks.hooks?.PreToolUse || "").includes("apply_patch") && JSON.stringify(geminiSettings.hooks?.BeforeTool || "").includes("guard.mjs") && JSON.stringify(geminiSettings.hooks?.BeforeTool || "").includes("run_shell_command"), "guard hooks");
+    const gateFiles = [[join(home, ".claude", "settings.json"), 2], [join(home, ".codex", "hooks.json"), 2], [join(home, ".copilot", "hooks", "factory-finish-gate.json"), 4], [join(home, ".config", "opencode", "plugins", "factory-finish-gate.js"), 1]];
+    const gateCount = () => gateFiles.map(([file]) => (existsSync(file) ? readFileSync(file, "utf8").split("finish-gate").length - 1 : 0));
+    check("install registers the finish gate at the start and the end", JSON.stringify(gateCount()) === JSON.stringify(gateFiles.map(([, count]) => count)) && JSON.stringify(claudeSettings.hooks?.Stop || "").includes("--end claude") && JSON.stringify(claudeSettings.hooks?.SessionStart || "").includes("--start claude"), JSON.stringify(gateCount()));
     const primeDir = join(root, "prime-memory");
     mkdirSync(primeDir, { recursive: true });
     writeFileSync(join(primeDir, "memory.jsonl"), JSON.stringify({ id: "m-prime", scope: "global", kind: "preference", text: "Prefer small checks", createdAt: "2026-01-01T00:00:00.000Z" }) + "\n");
@@ -492,9 +537,11 @@ function runFixtures() {
     check("install is idempotent", r2.placed === r1.placed && existsSync(join(home, ".claude", "skills", "triaging-requests", "SKILL.md")), `${r1.placed} ${r2.placed}`);
     check("re-install keeps one priming hook per harness", readFileSync(join(home, ".claude", "settings.json"), "utf8").split("memory-prime.mjs").length === 2 && readFileSync(join(home, ".codex", "hooks.json"), "utf8").split("memory-prime.mjs").length === 2 && readFileSync(join(home, ".gemini", "settings.json"), "utf8").split("memory-prime.mjs").length === 2 && JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8")).instructions.filter((x) => x === digestPath).length === 1, "duplicate priming");
     check("re-install keeps one guard hook per harness", readFileSync(join(home, ".claude", "settings.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(join(home, ".codex", "hooks.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(join(home, ".gemini", "settings.json"), "utf8").split("guard.mjs").length === 2, "duplicate guard");
+    check("re-install keeps one finish gate per harness", JSON.stringify(gateCount()) === JSON.stringify(gateFiles.map(([, count]) => count)), JSON.stringify(gateCount()));
     check("re-install keeps one managed block", readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").split(BOOTSTRAP_START).length === 2, "duplicate block");
     const u = runUninstall({ home });
     check("uninstall removes placements and canonical code, keeps stores", u.removed > 0 && !existsSync(join(home, ".claude", "skills", "triaging-requests")) && !existsSync(join(custom, "triaging-requests")) && !existsSync(join(home, ".factory", "scripts")) && !existsSync(join(home, ".factory", "install-manifest.json")), JSON.stringify(u));
+    check("uninstall removes the finish gate", gateCount().every((count) => count === 0) && !existsSync(gateFiles[2][0]) && !existsSync(gateFiles[3][0]), JSON.stringify(gateCount()));
     const claudeAfter = readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8");
     const cursorAfter = JSON.parse(readFileSync(join(home, ".cursor", "mcp.json"), "utf8"));
     const opencodeAfter = JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8"));
@@ -599,6 +646,7 @@ function main(argv) {
   console.log(`install: harnesses [${r.targets.join(", ") || "none detected"}]; skill placements: ${r.placed}; removed skills: ${r.pruned ?? 0}`);
   for (const line of r.mcp || []) console.log(`install: mcp ${line}`);
   for (const line of r.guards || []) console.log(`install: guard ${line}`);
+  for (const line of r.gates || []) console.log(`install: gate ${line}`);
   if (r.verifyOk !== null) console.log("install: check-skills " + (r.verifyOk ? "ok" : "FAILED - run node " + join(r.canonical, "scripts", "check-skills.mjs")));
   if (r.dryRun) console.log("install: dry run, nothing written");
   console.log(`install: next: run node "${join(r.canonical, "scripts", "agents.mjs")}" write in each repo that wants the tier agents`);

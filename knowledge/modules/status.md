@@ -47,4 +47,4 @@ Gotchas:
   index follows `--project` so `status` and the MCP context index tools report
   the same repository.
 
-Basis: scripts/status.mjs@54f274cbc2f9, scripts/doctor.mjs@189dee9b6650, scripts/context-index.mjs@d116a1e78e14
+Basis: scripts/status.mjs@54f274cbc2f9, scripts/doctor.mjs@a2f8e3f14611, scripts/context-index.mjs@d116a1e78e14

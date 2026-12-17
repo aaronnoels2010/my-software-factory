@@ -137,6 +137,18 @@ function projectBlock() {
     END,
   ].join("\n");
 }
+// The finish gate adopts without a person, also in a clone of somebody else. A
+// link in it must not send a write to a file outside the repository.
+function refuseOutsideLinks(project) {
+  const root = fs.realpathSync(project);
+  for (const name of ["AGENTS.md", ".repo-map.jsonc", "knowledge", "knowledge/MAP.md", "knowledge/journal.md", "knowledge/adoption.md"]) {
+    const file = path.join(root, name);
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })) continue;
+    let target = "";
+    try { target = path.relative(root, fs.realpathSync(file)); } catch { /* a link to nothing */ }
+    if (!target || path.isAbsolute(target) || /^(\.\.|\.git)([\\/]|$)/.test(target)) throw new Error(`${name} is a link that leaves the repository; nothing was written`);
+  }
+}
 function addAgentsBlock(project, actions) {
   const file = path.join(project, "AGENTS.md");
   const prev = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
@@ -161,14 +173,15 @@ function writeIfMissing(file, content, actions, label = path.basename(file)) {
 function shellQuote(value) {
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }
+// Every worktree of a repository shares one hooks folder and one exclude file.
 function installGitGuards(project, actions) {
-  const gitDir = git(project, ["rev-parse", "--git-dir"]);
+  const gitDir = git(project, ["rev-parse", "--git-common-dir"]);
   if (!gitDir) return;
   const guard = path.join(FACTORY_ROOT, "scripts", "guard.mjs").replace(/\\/g, "/");
   const hooks = { "pre-commit": "--staged", "pre-push": "--pre-push" };
   for (const [name, mode] of Object.entries(hooks)) {
     const hookFile = path.resolve(project, gitDir, "hooks", name);
-    const body = `#!/bin/sh\n# factory-guard (adopt-repo.mjs)\nexec node ${shellQuote(guard)} ${mode} --project ${shellQuote(project)}\n`;
+    const body = `#!/bin/sh\n# factory-guard (adopt-repo.mjs)\nexec node ${shellQuote(guard)} ${mode} --project .\n`;
     if (fs.existsSync(hookFile)) {
       const prev = fs.readFileSync(hookFile, "utf8");
       if (prev.includes("factory-guard (adopt-repo.mjs)")) {
@@ -185,7 +198,7 @@ function installGitGuards(project, actions) {
   }
 }
 function addGitExclude(project) {
-  const gitDir = git(project, ["rev-parse", "--git-dir"]);
+  const gitDir = git(project, ["rev-parse", "--git-common-dir"]);
   if (!gitDir) return "none";
   const exclude = path.resolve(project, gitDir, "info", "exclude");
   const prev = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
@@ -241,6 +254,7 @@ function adoptionText({ project, name, stack, verify, baseline, vcs, exclude }) 
 export function adoptRepo(opts = {}) {
   const project = path.resolve(opts.project || process.cwd());
   if (!fs.existsSync(project) || !fs.statSync(project).isDirectory()) throw new Error(`project folder not found: ${project}`);
+  refuseOutsideLinks(project);
   const name = opts.name || path.basename(project);
   const actions = { project, name, created: [], updated: [], skipped: [] };
   const stack = detectStack(project);
@@ -327,7 +341,37 @@ function runCheck() {
       const second = adoptRepo({ project: gitProject });
       must(second.skipped.some((item) => item.includes("git hook pre-commit")) && second.skipped.some((item) => item.includes("git hook pre-push")), "git guard hooks not idempotent");
       must(fs.readFileSync(excludeFile, "utf8").split(/^runs\/$/m).length === 2, "git exclude duplicated");
+
+      const mainRepo = path.join(temp, "main-repo");
+      const linked = path.join(temp, "linked");
+      const run = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: mainRepo, encoding: "utf8" });
+      fs.mkdirSync(mainRepo);
+      run("init", "-q");
+      run("commit", "-q", "--allow-empty", "-m", "init");
+      run("worktree", "add", "-q", linked);
+      adoptRepo({ project: linked });
+      const hook = path.join(mainRepo, ".git", "hooks", "pre-commit");
+      must(fs.existsSync(hook) && !fs.readFileSync(hook, "utf8").includes(linked), "a linked worktree should get hooks that git runs, for every worktree");
+      must(fs.readFileSync(path.join(mainRepo, ".git", "info", "exclude"), "utf8").includes("runs/"), "a linked worktree should use the shared exclude file");
     }
+
+    const outside = path.join(temp, "outside");
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "rules.md"), "mine\n");
+    for (const [name, link, target] of [["link-file", "AGENTS.md", path.join(outside, "rules.md")], ["link-folder", "knowledge", outside], ["link-absent", "AGENTS.md", path.join(outside, "absent.md")]]) {
+      const hostile = path.join(temp, name);
+      fs.mkdirSync(hostile);
+      fs.symlinkSync(target, path.join(hostile, link));
+      let refused = false;
+      try { adoptRepo({ project: hostile }); } catch { refused = true; }
+      must(refused && fs.readdirSync(outside).join() === "rules.md" && fs.readFileSync(path.join(outside, "rules.md"), "utf8") === "mine\n", `adoption wrote outside the repository through ${name}`);
+    }
+    const inside = path.join(temp, "link-inside");
+    fs.mkdirSync(inside);
+    fs.writeFileSync(path.join(inside, "CLAUDE.md"), "# Rules\n");
+    fs.symlinkSync("CLAUDE.md", path.join(inside, "AGENTS.md"));
+    adoptRepo({ project: inside });
+    must(fs.readFileSync(path.join(inside, "CLAUDE.md"), "utf8").includes(START), "a link inside the repository should still work");
 
     const cli = spawnSync(process.execPath, [fileURLToPath(import.meta.url), nodeProject, "--json"], { encoding: "utf8", timeout: 30000 });
     must(cli.status === 0 && JSON.parse(cli.stdout).project === nodeProject, `CLI adoption failed: ${cli.stdout} ${cli.stderr}`);

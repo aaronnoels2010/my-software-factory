@@ -48,6 +48,7 @@ export function scanKnowledge(canonical, source) {
     const pattern = /([A-Za-z0-9_.-][A-Za-z0-9_./-]*)@([0-9a-f]{12})\b/g;
     for (const match of text.matchAll(pattern)) {
       const refPath = match[1].replace(/^\.\//, "");
+      if (refPath.split("/").includes("..")) continue;
       let resolved = null;
       for (const base of [canonical, source].filter(Boolean)) {
         const candidate = path.join(base, refPath);
@@ -60,6 +61,8 @@ export function scanKnowledge(canonical, source) {
     }
   }
   const stale = [];
+  const staleRefs = [];
+  const hashes = new Map();
   let checked = 0;
   let unresolved = 0;
   for (const ref of refs) {
@@ -68,10 +71,14 @@ export function scanKnowledge(canonical, source) {
       continue;
     }
     checked++;
-    const actual = gitBlobHash(ref.resolved);
-    if (actual !== ref.expected) stale.push(`${ref.file}: ${ref.refPath}@${ref.expected} is stale (now ${actual})`);
+    if (!hashes.has(ref.resolved)) hashes.set(ref.resolved, gitBlobHash(ref.resolved));
+    const actual = hashes.get(ref.resolved);
+    if (actual === ref.expected) continue;
+    const label = `${ref.file}: ${ref.refPath}@${ref.expected}`;
+    staleRefs.push(label);
+    stale.push(`${label} is stale (now ${actual})`);
   }
-  return { total: refs.length, checked, unresolved, stale };
+  return { total: refs.length, checked, unresolved, stale, staleRefs };
 }
 
 function mcpConfigHasServer(file) {
@@ -163,15 +170,15 @@ export function runDoctor(opts = {}) {
       [...badMcp.map((file) => `missing factory-knowledge in ${file}`), ...failedLines].join("; ") || `${mcpFiles.length} config file(s) with factory-knowledge`
     );
 
-    const primingEntries = Array.isArray(manifest.priming) ? manifest.priming : [];
-    const badPriming = primingEntries.filter((entry) => !primingPresent(entry));
-    if (primingEntries.length === 0) add("priming", "warn", "no memory priming entries registered; run doctor --fix or reinstall");
-    else add("priming", badPriming.length === 0 ? "ok" : "fail", badPriming.length ? `missing memory priming in: ${badPriming.map((e) => e.harness).join(", ")}` : `${primingEntries.length} priming entries configured`);
-
-    const guardEntries = Array.isArray(manifest.guards) ? manifest.guards : [];
-    const badGuards = guardEntries.filter((entry) => !hookPresent(entry));
-    if (guardEntries.length === 0) add("guards", "warn", "no guard hooks registered; run installer or guard.mjs manually");
-    else add("guards", badGuards.length === 0 ? "ok" : "fail", badGuards.length ? `missing guard hook in: ${badGuards.map((e) => e.harness).join(", ")}` : `${guardEntries.length} guard hook entries configured`);
+    const addEntries = (name, label, entries, present) => {
+      const list = Array.isArray(entries) ? entries : [];
+      const bad = list.filter((entry) => !present(entry));
+      if (list.length === 0) add(name, "warn", `no ${label} registered; run doctor --fix or reinstall`);
+      else add(name, bad.length === 0 ? "ok" : "fail", bad.length ? `missing ${label} in: ${bad.map((entry) => entry.harness).join(", ")}` : `${list.length} ${label} entries configured`);
+    };
+    addEntries("priming", "memory priming", manifest.priming, primingPresent);
+    addEntries("guards", "guard hook", manifest.guards, hookPresent);
+    addEntries("finish-gate", "finish gate", manifest.gates, (entry) => (entry.kind === "hook" ? hookPresent(entry) : primingPresent(entry)));
 
     const knowledge = scanKnowledge(canonical, manifest.source);
     if (knowledge.stale.length > 0) add("knowledge-hashes", "fail", `${knowledge.stale.length} stale: ${knowledge.stale.slice(0, 5).join("; ")}`);
@@ -183,6 +190,7 @@ export function runDoctor(opts = {}) {
     add("mcp", "fail", "no manifest to verify MCP configs");
     add("priming", "fail", "no manifest to verify memory priming");
     add("guards", "fail", "no manifest to verify guard hooks");
+    add("finish-gate", "fail", "no manifest to verify the finish gate");
     add("knowledge-hashes", "fail", "no manifest to locate source for hash checks");
   }
 
@@ -286,14 +294,24 @@ function runCheck() {
     check("doctor reports a stale knowledge hash", badStale.failed.includes("knowledge-hashes"), JSON.stringify(badStale.failed));
     fs.rmSync(staleFile, { force: true });
 
+    const scanRoot = path.join(root, "scan");
+    fs.mkdirSync(path.join(scanRoot, "knowledge"), { recursive: true });
+    fs.writeFileSync(path.join(root, "outside.txt"), "x\n");
+    fs.writeFileSync(path.join(scanRoot, "in.txt"), "x\n");
+    fs.writeFileSync(path.join(scanRoot, "knowledge", "p.md"), "Basis: ../outside.txt@000000000000, in.txt@000000000000\n");
+    const scan = scanKnowledge(scanRoot);
+    check("the knowledge scan stays inside its folder and names each stale reference", JSON.stringify(scan.staleRefs) === JSON.stringify(["knowledge/p.md: in.txt@000000000000"]), JSON.stringify(scan));
+
     const claudeSettingsFile = path.join(home, ".claude", "settings.json");
     const brokenSettings = JSON.parse(fs.readFileSync(claudeSettingsFile, "utf8"));
     brokenSettings.hooks.SessionStart = brokenSettings.hooks.SessionStart.filter((g) => !JSON.stringify(g).includes("memory-prime.mjs"));
     brokenSettings.hooks.PreToolUse = brokenSettings.hooks.PreToolUse.filter((g) => !JSON.stringify(g).includes("guard.mjs"));
+    delete brokenSettings.hooks.Stop;
     fs.writeFileSync(claudeSettingsFile, JSON.stringify(brokenSettings, null, 2) + "\n");
     const badPriming = runDoctor({ home, env: cleanEnv });
     check("doctor reports missing memory priming", badPriming.failed.includes("priming"), JSON.stringify(badPriming.failed));
     check("doctor reports missing guard hooks", badPriming.failed.includes("guards"), JSON.stringify(badPriming.failed));
+    check("doctor reports a missing finish gate", badPriming.failed.includes("finish-gate"), JSON.stringify(badPriming.failed));
     const fixed = runDoctorFix({ home, env: cleanEnv, noCli: true });
     check("doctor --fix restores installation drift", fixed.result.ok === true && fixed.result.failed.length === 0 && fs.readFileSync(claudeSettingsFile, "utf8").includes("memory-prime.mjs") && fs.readFileSync(claudeSettingsFile, "utf8").includes("guard.mjs"), JSON.stringify(fixed.result.failed));
 

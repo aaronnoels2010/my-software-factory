@@ -1,0 +1,64 @@
+# finish-gate
+
+Purpose: when an agent ends a turn in which files changed, sends it back one
+time if the result block is missing or wrong or if a knowledge page went stale,
+and adopts a repository that is not adopted yet. Why:
+`knowledge/decisions/0007-finish-gate.md`.
+
+Entry points:
+
+- `scripts/finish-gate.mjs:1` exports `startTurn`, `endTurn` and `readInput`.
+  The hooks call `--start HARNESS` and `--end HARNESS` with the hook JSON on
+  stdin; `--check` runs the fixtures. It prints `{}` or
+  `{"decision":"block","reason":"..."}` and always exits 0.
+- `scripts/finish-gate-opencode.mjs:1` is the OpenCode plugin. It calls the same
+  command line from `experimental.idle` and sends the reason with
+  `session.synthetic`.
+- `scripts/install.mjs:1` registers it in `registerGate`: Claude Code and Codex
+  `SessionStart` and `Stop`, the file
+  `~/.copilot/hooks/factory-finish-gate.json` (`sessionStart`, `agentStop`) and
+  the file `~/.config/opencode/plugins/factory-finish-gate.js`.
+
+Invariants:
+
+- The state is one small file per session and repository in `~/.factory/gate/`:
+  the commit, a hash of the changed files and the stale pages. It holds no text
+  of the reply. Files older than 30 days are removed at a session start.
+- No state yet: save it and let the agent finish. The same change never causes
+  a second nudge, because the state is saved after each look.
+- `stop_hook_active` always lets the agent finish.
+- A turn that waits for a subagent or another task that wakes the agent is not
+  judged, and the change still counts later. A background shell does not count
+  as waiting, because a dev server would keep the gate silent.
+- A start after compaction keeps the state, because compaction can happen in
+  the middle of a turn.
+- Files that git ignores and the state of other tools (`TOOL_STATE`) are not a
+  change.
+- Adoption needs a change in the files, or a commit that is newer than the last
+  look and that no remote branch has. So a pull or a switch to an old branch
+  adopts nothing. The temporary folders, the home folder and a
+  repository with `git config factory.adopt false` are never adopted.
+- A damaged state file counts as no state.
+- Every error ends with exit 0 and no nudge; the reason goes to stderr.
+- `FACTORY_FINISH_GATE=off` switches the gate off.
+
+Guard: `node scripts/finish-gate.mjs --check` covers change detection, the
+result block, stale pages, one nudge, adoption, the input of each harness, the
+OpenCode plugin with a stand-in, and the command line. `install.mjs --check` and
+`doctor.mjs --check` cover the registration.
+
+Gotchas:
+
+- The fields of the result block are in the nudge itself. In live runs two
+  agents could not read the reference file outside their project.
+- Copilot does not send the reply. `lastReply` reads it from the event log in
+  `transcriptPath`.
+- Copilot loads hooks of a repository (`.github/hooks/`) only when it trusts the
+  folder, which matters for a test there.
+- `experimental.idle` is not on the OpenCode plugin page. It was found in
+  version 2.5.1 and proved there with a live run. When it disappears, the gate
+  is silent in OpenCode.
+- To test the gate by hand, set `FACTORY_HOME` to a scratch folder, so that the
+  test leaves no state in the real one.
+
+Basis: scripts/finish-gate.mjs@eedd5a053eff, scripts/finish-gate-opencode.mjs@3dd1d642dee2, scripts/install.mjs@b17d374983e1, scripts/doctor.mjs@a2f8e3f14611, scripts/adopt-repo.mjs@089d5cf28e59, scripts/check-report.mjs@8e6866e89852

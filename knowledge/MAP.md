@@ -22,6 +22,7 @@ What this repo is: a portable work environment and harness-neutral skill library
 | handoff | session handoff composed from stores, git and adoption | `scripts/handoff.mjs:1` | modules/handoff.md |
 | adopt-repo | one-command repository adoption, knowledge scaffold and git guard hooks | `scripts/adopt-repo.mjs:1` | modules/adopt-repo.md |
 | guard | level, protected-path and secret enforcement for commands, writes, harness hooks and git hooks | `scripts/guard.mjs:1` | modules/guard.md |
+| finish-gate | one nudge at the end of a turn for the result block and stale pages, and adoption | `scripts/finish-gate.mjs:1` | modules/finish-gate.md |
 | run-record | unattended run record created, updated and checked | `scripts/run-record.mjs:1` | modules/run-record.md |
 
 ## Flows
@@ -38,6 +39,7 @@ None yet. A flow page is written on the second ask of the same question. See `qu
 | 0004 | Every request is routed through one table before work starts | accepted |
 | 0005 | The harness runs the loop; the runner, gate and trace scripts are removed | accepted |
 | 0006 | Portable work environment: one installer for every harness, persistent memory and context stores, general work skills | accepted |
+| 0007 | A finish gate nudges one time and adopts repositories | accepted |
 
 ## Not here
 

@@ -152,4 +152,4 @@ trust boundary.
 - Session priming shows at most 20 open goals and 20 open todos and hides
   completed ones; use `goal_list`/`todo_list` or the CLIs for the rest.
 
-Basis: scripts/workspace-store.mjs@574328e3a585, scripts/memory.mjs@19a1c3132146, scripts/context.mjs@0b4a33460c3d, scripts/todo.mjs@b90ed3953035, scripts/goal.mjs@11ee62875dfb, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/handoff.mjs@534a2099905f, scripts/guard.mjs@db8fbd91cabf, scripts/doctor.mjs@189dee9b6650, scripts/status.mjs@54f274cbc2f9
+Basis: scripts/workspace-store.mjs@574328e3a585, scripts/memory.mjs@19a1c3132146, scripts/context.mjs@0b4a33460c3d, scripts/todo.mjs@b90ed3953035, scripts/goal.mjs@11ee62875dfb, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/handoff.mjs@534a2099905f, scripts/guard.mjs@db8fbd91cabf, scripts/doctor.mjs@a2f8e3f14611, scripts/status.mjs@54f274cbc2f9

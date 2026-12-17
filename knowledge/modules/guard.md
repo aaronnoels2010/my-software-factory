@@ -103,4 +103,4 @@ Gotchas:
   `scripts/workspace-store.mjs`; redact the command or reference a secret
   location instead of passing the value.
 
-Basis: scripts/shell-commands.mjs@14c7043cd81d, scripts/guard.mjs@db8fbd91cabf, scripts/workspace-store.mjs@574328e3a585, scripts/install.mjs@33d06770de61, scripts/doctor.mjs@189dee9b6650, scripts/adopt-repo.mjs@6a986bbdebbf
+Basis: scripts/shell-commands.mjs@14c7043cd81d, scripts/guard.mjs@db8fbd91cabf, scripts/workspace-store.mjs@574328e3a585, scripts/install.mjs@b17d374983e1, scripts/doctor.mjs@a2f8e3f14611, scripts/adopt-repo.mjs@089d5cf28e59
