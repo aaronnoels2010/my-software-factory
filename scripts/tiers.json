@@ -17,18 +17,15 @@
   "opencode": {
     "T1": [
       "opencode-go/deepseek-v4.1-flash#high",
-      "opencode-go/glm-5.3-flash#high",
-      "opencode-go/gpt-6-luna#low"
+      "opencode-go/muse-ember-1.1#high"
     ],
     "T2": [
       "opencode-go/deepseek-v4.1-flash#high",
-      "opencode-go/deepseek-v4-pro#high",
-      "opencode-go/glm-5.4#high"
+      "opencode-go/muse-ember-1.1#high"
     ],
     "T3": [
-      "opencode-go/kimi-k3.1-pro#high",
-      "opencode-go/gemini-4-argon#high",
-      "opencode-go/kimi-k3#max"
+      "opencode-go/deepseek-v4.1-flash#high",
+      "opencode-go/muse-ember-1.1#high"
     ]
   },
   "copilot": {
