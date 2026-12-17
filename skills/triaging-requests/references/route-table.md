@@ -26,7 +26,7 @@ becomes a row.
 | add X, build X (several file trees) | [scoping-tasks](../../scoping-tasks/SKILL.md) -> [planning-work](../../planning-work/SKILL.md) -> [orchestrating-factory](../../orchestrating-factory/SKILL.md) -> [reviewing-code](../../reviewing-code/SKILL.md) | T2 | diff + green check + review verdict |
 | write tests for X, raise the coverage | [implementing-changes](../../implementing-changes/SKILL.md) -> [verifying-changes](../../verifying-changes/SKILL.md) | T1 | new tests + green suite |
 | clean this up, refactor, remove duplication | [scoping-tasks](../../scoping-tasks/SKILL.md) -> [implementing-changes](../../implementing-changes/SKILL.md) -> [verifying-changes](../../verifying-changes/SKILL.md) | T2 | diff, behavior unchanged, suite green |
-| review this, check this diff, check this PR | [reviewing-code](../../reviewing-code/SKILL.md) | T2 | findings with severity and `path:line` |
+| review this, check this diff, check this PR | [reviewing-code](../../reviewing-code/SKILL.md) | T2 lead; T1 x4 lenses | verdict + findings per lens with severity and `path:line` |
 | is this secure, audit the repo, what is the risk | [auditing-code](../../auditing-code/SKILL.md) | T3 | ranked findings with evidence |
 | write the README, write docs, derive the changelog | [writing-docs](../../writing-docs/SKILL.md) -> [verifying-claims](../../verifying-claims/SKILL.md) | T2 | document + claims verdict |
 | read this PDF, Word or Excel and use it | [ingesting-documents](../../ingesting-documents/SKILL.md) -> [deriving-requirements](../../deriving-requirements/SKILL.md) | T2 | extracted content + candidate requirements |
@@ -50,7 +50,7 @@ The tier names a role. The model for each tier and harness lives only in
 
 | Tier | Use for | Effort |
 | --- | --- | --- |
-| T1 cheap | read, search, record, verify a named check, one file | low |
+| T1 cheap | read, search, record, verify a named check, one file, one review lens | low |
 | T2 standard | implement, review, diagnose, write a document | medium |
 | T3 deep | design, audit, panel, a decision with trade-offs | high |
 

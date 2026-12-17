@@ -33,7 +33,7 @@ The model of each subagent is the main control on cost and quality.
 
 | Tier | Role | Agent |
 | --- | --- | --- |
-| T1 cheap | read, search, record, run a named check | `factory-t1` |
+| T1 cheap | read, search, record, run a named check, review one lens | `factory-t1` |
 | T2 standard | implement, diagnose, review, write a document | `factory-t2` |
 | T3 deep | design, audit, panel, trade-off decision | `factory-t3` |
 
@@ -43,6 +43,8 @@ The model of each subagent is the main control on cost and quality.
   `.codex/config.toml`.
 - Start at the tier of the route row. Escalate one tier after a failed check,
   at most twice. The reviewer uses a different model than the writer.
+- A code review starts four T1 reviewers in one step: simplify, performance,
+  security and quality. The lead confirms their findings and gives one verdict.
 - Use a subagent for parallel slices, a long read or an independent review.
   Not for a question or a one-file change.
 

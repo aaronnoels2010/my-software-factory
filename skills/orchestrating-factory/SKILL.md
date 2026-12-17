@@ -20,7 +20,7 @@ Track this checklist:
 - [ ] 2. Chain, tier and exit test known (from triage)
 - [ ] 3. Slices have disjoint writer paths
 - [ ] 4. Exit test run by you, with its exit code
-- [ ] 5. Second opinion from a different model, when the chain has review
+- [ ] 5. Four-lens review on T1 agents, when the chain has code review
 - [ ] 6. Goal and every slice tracked, updated and closed or blocked
 - [ ] 7. Outcome reported; new route or gap recorded
 ```
@@ -82,7 +82,7 @@ maps the role to a model.
 
 | Tier | Role | Effort | Agent |
 | --- | --- | --- | --- |
-| T1 cheap | read, search, record, run a named check | low | `factory-t1` |
+| T1 cheap | read, search, record, run a named check, review one lens | low | `factory-t1` |
 | T2 standard | implement, diagnose, review, write a document | medium | `factory-t2` |
 | T3 deep | design, audit, panel, trade-off decision | high | `factory-t3` |
 
@@ -106,7 +106,8 @@ Use a subagent when it buys something. Do not use one by default.
 | a question or a one-file change | none; do it yourself |
 | two or more independent slices | one tier agent per slice, started in the same step |
 | a long read that would flood your context | one T1 reader |
-| the chain ends in review | one reviewer on a different model than the writer |
+| the chain ends in code review | four T1 reviewers in the same step: simplify, performance, security, quality; you are the lead, per [reviewing-code](../reviewing-code/SKILL.md) |
+| the chain ends in document review | a fresh reviewer on another model; see [verifying-claims](../verifying-claims/SKILL.md) |
 | the harness has no subagent tool | none; do the slices in order and mark the review `self-review` |
 
 The orchestrator does not accept a subagent's claim of success. Run the exit
@@ -142,8 +143,9 @@ from `knowledge/adoption.md` and secret-looking arguments.
 
 1. The exit test ran, and you saw exit 0. Quote the command and the exit code.
 2. `git status` and `git diff --stat` show only the paths the slices owned.
-3. When the chain has review, a reviewer on a different model returned
-   `ship` or `ship with notes`. A `block` verdict means not done.
+3. When the chain has code review, all four lenses reported and the verdict is
+   `ship` or `ship with notes`. A `block` verdict or a missing lens means not
+   done.
 4. One docs-impact line: the documents you updated, or `none` and why.
 5. Anything you did not run is listed as `Not verified`.
 6. Every todo for this job is `completed` or `blocked`; no work is left
@@ -210,7 +212,7 @@ than `none`.
 - [implementing-changes](../implementing-changes/SKILL.md) runs a build slice.
 - [diagnosing-failures](../diagnosing-failures/SKILL.md) runs a bug slice.
 - [verifying-changes](../verifying-changes/SKILL.md), [verifying-ui](../verifying-ui/SKILL.md) and [verifying-claims](../verifying-claims/SKILL.md) supply the evidence.
-- [reviewing-code](../reviewing-code/SKILL.md) is the second opinion.
+- [reviewing-code](../reviewing-code/SKILL.md) is the second opinion: four T1 lenses and one verdict.
 - [auditing-code](../auditing-code/SKILL.md) is the audit station.
 - [writing-docs](../writing-docs/SKILL.md) runs a document slice.
 - [landing-changes](../landing-changes/SKILL.md) turns finished slices into one branch.

@@ -49,7 +49,7 @@ authorization and evidence; a `done` generation slice does not approve them.
 - <time> assume | <decision> | reversible: yes|no
 - <time> retry | <slice> | attempt <n> on <agent> | <result>
 - <time> block | <reason> | <what would unblock>
-- <time> review | reviewer <agent/model> | verdict ship|ship with notes|block
+- <time> review | lenses simplify, performance, security, quality on <agent/model> | verdict ship|ship with notes|block
 
 ## Report
 
