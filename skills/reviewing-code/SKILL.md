@@ -53,7 +53,8 @@ Empty:    "no finding" is a valid answer. Do not pad. Leave the other lenses'
 - You do not fix code here. Report only.
 - The lenses are always T1. The lead takes the tier of the route row. Only the session that can start subagents can be the lead.
 - A lens runs on a different model than the writer. When the harness maps both tiers to one model, say so under `Checked`.
-- Name a reviewer by its agent, `factory-t1`. Write a model name only from the agent file or the harness output; a guessed model is a false claim.
+- Where `factory-t1` is not installed, start a general agent per lens and set its model to the T1 ID of this harness in `<factory>/scripts/tiers.json`. Never let a lens inherit the lead's model.
+- Name a reviewer by its agent, `factory-t1` or the fallback. Write a model name only from the agent file or the harness output; a guessed model is a false claim.
 - A lead that wrote the code drops a finding only with the line that disproves it, and lists it under `Dropped`.
 - A simplify finding is a `risk` or a `nit`, never a `blocker`.
 - A harness with no subagent tool runs the four lenses one after the other, each as its own pass over the diff, and marks the review `self-review`.
