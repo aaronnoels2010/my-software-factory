@@ -18,9 +18,9 @@ import { factoryHome } from "./workspace-store.mjs";
 const STATE_DAYS = 30;
 // In the nudge itself, because an agent may not read outside its project.
 const BLOCK = `Outcome: done | blocked | candidate | answered
-Chain: <the factory skills that name this kind of work, never none; a direct edit is implementing-changes>
+Chain: <the factory skills that name this kind of work, never none, such as implementing-changes -> verifying-changes>
 Tiers used: <T1, T2 or T3 for the size of the work, never none; retries>
-Evidence: <command -> exit 0; without it the outcome is not done>
+Evidence: <command> -> exit 0 <then what it printed; without "-> exit 0" the outcome is not done>
 Changed: <paths>
 Docs impact: <paths, or none and why>
 Assumed: <decisions, or none>
@@ -224,6 +224,7 @@ async function runCheck() {
     must(missing.includes("missing or wrong") && !missing.includes("knowledge/"), `a change without a result block should nudge for the block only: ${missing}`);
     const fields = JSON.parse(fs.readFileSync(new URL("./report-schema.json", import.meta.url), "utf8")).fields.map(({ label }) => label);
     must(fields.length === 10 && fields.every((field) => missing.includes(`${field}:`)), `the nudge should name every field of the block: ${missing}`);
+    must(/^Chain: .*[a-z-]+ -> [a-z-]+/m.test(missing), "the nudge should show the arrow between skills");
     must((await turn(repo)).nudge === "", "the same change should not nudge two times");
     edit(repo, "src/new.js", "2\n");
     must((await turn(repo, { reply: `Text.\n\n\`\`\`text\n${VALID}\n\`\`\`` })).nudge === "", "a valid result block should end silently");
