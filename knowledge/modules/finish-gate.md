@@ -38,6 +38,19 @@ Invariants:
 - No state yet: save it and let the agent finish. The same change never causes
   a second nudge, because the state is saved after each look.
 - `stop_hook_active` always lets the agent finish.
+- For a harness in `LATE_SIMPLIFY` (OpenCode, which has no guard hook to stop
+  a commit) the end of a judged turn also reads the commits since the last
+  look (`lateSimplify`, at most 100). It skips merges, deleted files, commits
+  with a commit time before the last look (a pull or a branch switch), rebased
+  or amended copies of a patch it saw (`--cherry-pick --right-only`) and
+  commits it asked about before in this repository, also from another session
+  (`~/.factory/simplify-nudge/<root hash>.asked.json`, last 500). It keeps the
+  commits with a file that `isCode` from `scripts/simplify-nudge.mjs` accepts,
+  and a commit that the turn also pushed counts. An error in this step adds no
+  item and keeps the other checks. The nudge then
+  asks for a `simplifying-code` pass on those commits and a follow-up commit.
+  `readInput` adds `harness` to the input. `FACTORY_SIMPLIFY_NUDGE=off`
+  switches this item off. Why: `knowledge/decisions/0009-simplify-nudge-before-commit.md`.
 - A turn that waits for a subagent or another task that wakes the agent is not
   judged, and the change still counts later. A background shell does not count
   as waiting, because a dev server would keep the gate silent.
@@ -72,4 +85,4 @@ Gotchas:
 - To test the gate by hand, set `FACTORY_HOME` to a scratch folder, so that the
   test leaves no state in the real one.
 
-Basis: scripts/finish-gate.mjs@7e2531c5fa49, scripts/finish-gate-opencode.mjs@d750ea7a7bb5, scripts/install.mjs@90846c2e0d15, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@e88915b1f574, scripts/check-report.mjs@8e6866e89852
+Basis: scripts/finish-gate.mjs@152b2b8ef41b, scripts/finish-gate-opencode.mjs@d750ea7a7bb5, scripts/install.mjs@6a4c123bd00d, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@e88915b1f574, scripts/check-report.mjs@8e6866e89852

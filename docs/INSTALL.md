@@ -30,6 +30,11 @@ It needs no shell, no git and no dependency. It:
 6. Adds guard hooks for Claude Code (PreToolUse), Codex (PreToolUse), Gemini
    (BeforeTool) and Copilot (PreToolUse in `~/.copilot/hooks/factory.json`)
    that call `guard.mjs --hook` before shell and file-write tools.
+   The same hook stops the first `git commit` of code changes one time per
+   `HEAD` and set of code files and asks the agent for a `simplifying-code` pass.
+   OpenCode has no guard hook, so there the finish gate asks for the pass after
+   a commit of code in the turn. Set `FACTORY_SIMPLIFY_NUDGE=off` to switch
+   both off.
 7. Adds the finish gate for Claude Code, Codex, Copilot and OpenCode (see
    [Finish gate](#finish-gate)).
 8. Writes `~/.factory/install-manifest.json` for `--uninstall`.

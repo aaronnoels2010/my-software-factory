@@ -12,10 +12,10 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { scanSecrets } from "./workspace-store.mjs";
-import { splitShell } from "./shell-commands.mjs";
+import { GIT_VALUE_OPTIONS, splitShell } from "./shell-commands.mjs";
+import { checkNudge, nudgeCommit } from "./simplify-nudge.mjs";
 
 const LEVELS = ["L0", "L1", "L2"];
-const GIT_VALUE_OPTIONS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"];
 // Each option can match in one way only and the count has a limit, so the search stays fast.
 const gitAct = (sub) => new RegExp(String.raw`\bgit(?:\s+(?:(?:${GIT_VALUE_OPTIONS.join("|")})\s+[^\s-]\S*|-[\w-]+(?:=\S+)?)){0,20}\s+${sub}(?![-\w])`);
 const OUTWARD_ACTS = [
@@ -240,7 +240,7 @@ export function checkCommand(command, opts = {}) {
     if (matched) hits.push({ file: candidate, matched });
   }
   for (const hit of hits) blocked.push(`command touches protected path ${hit.file} (matches ${hit.matched})`);
-  return { ok: blocked.length === 0, level, command: text, outward, protectedHits: hits, blocked };
+  return { ok: blocked.length === 0, level, command: text, line, outward, protectedHits: hits, blocked };
 }
 
 function patchPaths(text) {
@@ -558,17 +558,28 @@ function runCheck() {
       spawnSync("git", ["reset", "-q"], { cwd: project, encoding: "utf8" });
       spawnSync("git", ["add", "src/app.js"], { cwd: project, encoding: "utf8" });
       must(checkStaged(project).ok, "staged normal path should allow");
+      fs.mkdirSync(path.join(project, "src"), { recursive: true });
+      fs.writeFileSync(path.join(project, "src", "app.js"), "export const a = 1;\n");
+      const hookEnv = { ...process.env, FACTORY_HOME: `${project}-home`, FACTORY_SIMPLIFY_NUDGE: "" };
+      // A list of words keeps its borders, so the message "(wip) x" is no group.
+      const commitHook = () => spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--hook"], { encoding: "utf8", env: hookEnv, input: JSON.stringify({ cwd: project, tool_name: "shell", tool_input: { command: ["git", "commit", "-m", "(wip) x"] } }) });
+      const nudged = commitHook();
+      must(nudged.status === 2 && nudged.stderr.includes("simplifying-code"), `hook should nudge the first commit of code: ${nudged.status} ${nudged.stderr}`);
+      const retried = commitHook();
+      must(retried.status === 0 && retried.stderr === "", `hook should allow the commit after one nudge: ${retried.status} ${retried.stderr}`);
     }
+    for (const problem of checkNudge()) problems.push("simplify nudge: " + problem);
   } catch (error) {
     problems.push("exception: " + (error.stack || error));
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
+    fs.rmSync(`${project}-home`, { recursive: true, force: true });
   }
   if (problems.length) {
     for (const problem of problems) console.error("guard --check: FAIL " + problem);
     return 1;
   }
-  console.log("guard --check: ok - protected paths, levels L0/L1/L2, outward acts, secrets, hook, staged, pre-push and CLI fixtures pass");
+  console.log("guard --check: ok - protected paths, levels L0/L1/L2, outward acts, secrets, hook, simplify nudge, staged, pre-push and CLI fixtures pass");
   return 0;
 }
 
@@ -593,6 +604,12 @@ function main(argv) {
     if (!result.ok) {
       process.stderr.write(`guard: BLOCKED (level ${result.level})\n`);
       for (const reason of result.blocked) process.stderr.write(`- ${reason}\n`);
+      return 2;
+    }
+    // Only a shell command has a `line`; the nudge never blocks on its own error.
+    const nudge = result.line === undefined ? null : nudgeCommit(result.line, opts.project || input.cwd || process.cwd());
+    if (nudge) {
+      process.stderr.write(`guard: NUDGE\n${nudge}\n`);
       return 2;
     }
     return 0;

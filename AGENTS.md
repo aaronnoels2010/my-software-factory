@@ -238,6 +238,7 @@ Read a skill file before you do that job. Do not guess its steps.
 | [verifying-changes](skills/verifying-changes/SKILL.md) | After a code change, before you call it done. |
 | [verifying-ui](skills/verifying-ui/SKILL.md) | A change touches a page, route, component or style. |
 | [verifying-claims](skills/verifying-claims/SKILL.md) | A document must be proved against its sources. |
+| [simplifying-code](skills/simplifying-code/SKILL.md) | The simplify nudge stops a commit, or code changes are ready to commit. |
 | [reviewing-code](skills/reviewing-code/SKILL.md) | A diff is ready to merge and needs a second opinion. |
 | [landing-changes](skills/landing-changes/SKILL.md) | Parallel slices must become one branch, or a slice must be reverted. |
 | [writing-docs](skills/writing-docs/SKILL.md) | A change needs a document, or a document drifted from the code. |

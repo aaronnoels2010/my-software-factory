@@ -26,6 +26,7 @@ becomes a row.
 | add X, build X (several file trees) | [scoping-tasks](../../scoping-tasks/SKILL.md) -> [planning-work](../../planning-work/SKILL.md) -> [orchestrating-factory](../../orchestrating-factory/SKILL.md) -> [reviewing-code](../../reviewing-code/SKILL.md) | T2 | diff + green check + review verdict |
 | write tests for X, raise the coverage | [implementing-changes](../../implementing-changes/SKILL.md) -> [verifying-changes](../../verifying-changes/SKILL.md) | T1 | new tests + green suite |
 | clean this up, refactor, remove duplication | [scoping-tasks](../../scoping-tasks/SKILL.md) -> [implementing-changes](../../implementing-changes/SKILL.md) -> [verifying-changes](../../verifying-changes/SKILL.md) | T2 | diff, behavior unchanged, suite green |
+| simplify before commit, the simplify nudge stopped a commit | [simplifying-code](../../simplifying-code/SKILL.md) -> [verifying-changes](../../verifying-changes/SKILL.md) | T2 | fixes with `path:line`, behavior unchanged, verify green, commit run again |
 | review this, check this diff, check this PR | [reviewing-code](../../reviewing-code/SKILL.md) | T2 lead; T1 x4 lenses | verdict + findings per lens with severity and `path:line` |
 | is this secure, audit the repo, what is the risk | [auditing-code](../../auditing-code/SKILL.md) | T3 | ranked findings with evidence |
 | write the README, write docs, derive the changelog | [writing-docs](../../writing-docs/SKILL.md) -> [verifying-claims](../../verifying-claims/SKILL.md) | T2 | document + claims verdict |

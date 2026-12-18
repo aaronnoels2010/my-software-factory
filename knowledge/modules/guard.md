@@ -12,11 +12,17 @@ Entry points:
   DIR`, `--level L0|L1|L2`, `--json`, `-- <command...>`, `--path FILE`,
   `--hook` (JSON tool event on stdin), `--staged`, `--pre-push`, and
   `--check` for fixtures.
-- `scripts/shell-commands.mjs:1` exports `splitShell`, which splits a flat shell
+- `scripts/shell-commands.mjs:1` exports `GIT_VALUE_OPTIONS` (shared by the
+  guard and the nudge) and `splitShell`, which splits a flat shell
   line into simple commands with their pipes, redirects and here-documents. It
   evaluates nothing and throws on groups, functions, `case`, backticks, `${...}`
   other than `${name}`, and substitutions other than
   `"$(cat <<'EOF' ... EOF)"`.
+- `scripts/simplify-nudge.mjs:1` exports `nudgeCommit` and `checkNudge`.
+  After the guard allows a shell command, `--hook` asks `nudgeCommit` whether
+  the line runs `git commit` on uncommitted code; the first such commit per
+  `HEAD` and set of code files exits 2 with `guard: NUDGE` and a short simplify checklist that names
+  the `simplifying-code` skill.
 - `scripts/install.mjs:1` registers `guard.mjs --hook` in Claude Code and
   Codex `PreToolUse` and Gemini `BeforeTool`.
 - `scripts/adopt-repo.mjs:1` seeds `Level: L1` and `Protected:` in
@@ -62,6 +68,13 @@ Invariants:
   similar) check `tool_input.file_path` or equivalent; unknown tools are
   skipped. `--hook` exits 2 with reasons on stderr when blocked and stays
   silent on allow; invalid hook JSON is a failure (exit 2).
+- The simplify nudge stops a commit one time per repository, `HEAD` and set
+  of code file names (state in `~/.factory/simplify-nudge/`). Only files with a
+  source code extension count, tests excluded; deleted files do not count. A
+  folder it cannot be sure of (`$`, `~`, `pushd`, `--git-dir`, `GIT_*`) passes,
+  any error passes, and `FACTORY_SIMPLIFY_NUDGE=off` switches it off. File
+  names with control characters are quoted in the nudge text. `KINDS` in the
+  script must match the table in `skills/simplifying-code/SKILL.md`. The git pre-commit hook has no nudge: it would also stop a person.
 - `checkStaged(project)` checks staged paths from `git diff --cached`;
   `--pre-push` checks the outward `git push` command.
 - The CLI prints `guard: allowed (level ...)` or `guard: BLOCKED (level ...)`
@@ -70,7 +83,7 @@ Invariants:
 Guard: `node scripts/guard.mjs --check` covers protected path parsing and
 matching, L0/L1/L2 rules, outward acts, harmless text that names an act, acts
 hidden by options, quotes, pipes, files, functions and nested shells, write commands, secrets, default-level
-behavior, Claude/Codex/Gemini hook events, staged paths, pre-push and CLI
+behavior, Claude/Codex/Gemini hook events, the simplify nudge, staged paths, pre-push and CLI
 allow/block exit codes.
 
 Gotchas:
@@ -103,4 +116,4 @@ Gotchas:
   `scripts/workspace-store.mjs`; redact the command or reference a secret
   location instead of passing the value.
 
-Basis: scripts/shell-commands.mjs@14c7043cd81d, scripts/guard.mjs@bf54f75078a4, scripts/workspace-store.mjs@574328e3a585, scripts/install.mjs@90846c2e0d15, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@e88915b1f574
+Basis: scripts/shell-commands.mjs@9b2c8387fd82, scripts/guard.mjs@add94b36bad8, scripts/workspace-store.mjs@574328e3a585, scripts/install.mjs@6a4c123bd00d, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@e88915b1f574, scripts/simplify-nudge.mjs@fd560c383ad1

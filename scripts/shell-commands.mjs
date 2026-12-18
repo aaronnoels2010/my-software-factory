@@ -7,6 +7,9 @@
 // line as code. The one substitution it accepts is "$(cat <<'EOF' ... EOF)",
 // the usual form of a commit message.
 
+// Git options that take the next word as their value.
+export const GIT_VALUE_OPTIONS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"];
+
 const REDIRECT = /(?:&>>?|<<<|<<-?|<&|>&|>>?|<)(?![<>|&!(])/y;
 const VARIABLE = /\$(?:(?!_\b)\w+(?![\w[])|\{(?!_\})\w+\}(?!\[)|[?#@*](?!\[)|(?=[\s"|)/\\.,]|$))/y;
 const DELIMITER = /^(?:([\w.-]+)|\\([\w.-]+)|'([\w.-]+)'|"([\w.-]+)")$/;

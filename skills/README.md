@@ -50,6 +50,7 @@ skills/        one folder per skill
 | [implementing-changes](implementing-changes/SKILL.md) | Change code along an existing pattern |
 | [verifying-changes](verifying-changes/SKILL.md) | Prove a code change works |
 | [verifying-ui](verifying-ui/SKILL.md) | Prove a page, route or component works |
+| [simplifying-code](simplifying-code/SKILL.md) | Make one simplify pass over code changes before a commit |
 | [reviewing-code](reviewing-code/SKILL.md) | Review a diff for findings |
 | [auditing-code](auditing-code/SKILL.md) | Audit a repository for risk |
 | [landing-changes](landing-changes/SKILL.md) | Turn parallel slices into one branch |

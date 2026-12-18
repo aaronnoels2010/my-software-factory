@@ -30,6 +30,9 @@ Learned: <fact for the next session, or none>`;
 // Work that wakes the agent up again. A background shell is not in the list,
 // because a dev server would keep the gate silent for the whole session.
 const WAITS = new Set(["subagent", "workflow", "teammate", "cloud session", "MCP task"]);
+// Harnesses with no guard hook to stop a commit before it lands: the gate asks
+// for the simplify pass after the commit instead.
+const LATE_SIMPLIFY = new Set(["opencode"]);
 // Evals and agents make throwaway repositories here.
 const NEVER_ADOPT = [os.tmpdir(), "/tmp"];
 // Other tools write these while the agent only answers a question.
@@ -134,6 +137,39 @@ function mayAdopt(root, before, now, neverAdopt) {
   return committed >= Math.floor(before.savedAt / 1000) && !git(root, ["branch", "-r", "--contains", "HEAD"])?.trim();
 }
 
+const ASKED_KEEP = 500;
+const MAX_SHOWN = 10;
+
+// The commits of this turn that hold code, with those files, or null. A commit
+// from a pull or a branch switch is older than the last look, a rebase or an
+// amend keeps its patch, and each commit gets one ask per repository, also
+// across sessions.
+async function lateSimplify(root, before, now, env) {
+  const { isCode, nudgeOff, shown, stateFile, writeAtomic } = await import("./simplify-nudge.mjs");
+  if (nudgeOff(env) || !now.head || now.head === before.head) return "";
+  const range = /^[0-9a-f]{40,64}$/.test(before.head) ? ["--cherry-pick", "--right-only", `${before.head}...${now.head}`] : [now.head];
+  const log = git(root, ["-c", "core.quotePath=false", "log", "--no-merges", "--max-count=100", "--diff-filter=d", "--name-only", "--format=%x00%H %ct", ...range]);
+  const asked = stateFile(root, env, ".asked.json");
+  let known = [];
+  try { known = JSON.parse(fs.readFileSync(asked, "utf8")); } catch { /* nothing asked in this repository yet */ }
+  const since = Math.floor(before.savedAt / 1000);
+  const commits = [];
+  const files = new Set();
+  for (const entry of (log ?? "").split("\0").filter(Boolean)) {
+    const [line, ...names] = entry.split("\n").filter(Boolean);
+    const [sha, time] = line.split(" ");
+    const code = names.filter(isCode);
+    if (Number(time) < since || !code.length || known.includes(sha)) continue;
+    commits.push(sha);
+    for (const name of code) files.add(name);
+  }
+  if (!commits.length) return "";
+  writeAtomic(asked, JSON.stringify([...known, ...commits].slice(-ASKED_KEEP)));
+  const short = commits.slice(0, MAX_SHOWN).map((sha) => sha.slice(0, 7));
+  const more = commits.length > MAX_SHOWN ? ` and ${commits.length - MAX_SHOWN} more` : "";
+  return `Simplify nudge: commit ${short.join(", ")}${more} of this turn added code with no simplify pass: ${[...files].slice(0, 8).map(shown).join(", ")}. Make one pass with the simplifying-code skill on these commits (\`git show ${short.join(" ")}\`), run the verify command, and commit the fixes as a follow-up commit. When you already made this pass before the commit, say so in the reply.`;
+}
+
 const DOOR = "Every request in this repository starts with the orchestrating-factory skill, as AGENTS.md says.";
 
 async function adopt(root, reason) {
@@ -163,6 +199,11 @@ export async function endTurn(input, { env = process.env, neverAdopt = NEVER_ADO
     adopted = true;
     now = snapshot(root);
   }
+  if (judge && LATE_SIMPLIFY.has(input.harness)) {
+    // An error here must not cost the other checks of the gate.
+    const late = await lateSimplify(root, before, now, env).catch(() => "");
+    if (late) items.push(late);
+  }
   const allStale = await stalePages(root);
   if (judge && adopted) {
     const stale = allStale.filter((line) => !before.stale.includes(line));
@@ -188,9 +229,10 @@ function lastReply(transcript) {
 
 export function readInput(harness, data) {
   if (harness === "copilot") {
-    return { session: data.sessionId, cwd: data.cwd, source: data.source, reply: lastReply(data.transcriptPath), again: data.stop_hook_active === true, waiting: false };
+    return { harness, session: data.sessionId, cwd: data.cwd, source: data.source, reply: lastReply(data.transcriptPath), again: data.stop_hook_active === true, waiting: false };
   }
   return {
+    harness,
     session: data.session_id,
     cwd: data.cwd,
     source: data.source,
@@ -291,6 +333,44 @@ async function runCheck() {
     edit(commits, "src/b.js", "2\n");
     git(commits, "commit", "-qam", "change");
     must((await turn(commits)).nudge.includes("result block"), "a change that was committed in the turn should count");
+
+    // OpenCode cannot stop a commit before it lands, so the gate asks after it.
+    const simplify = makeRepo("simplify");
+    const ask = (extra = {}) => turn(simplify, { harness: "opencode", reply: VALID, ...extra });
+    const commit = (file, text, message = "code", date = "") => {
+      edit(simplify, file, text);
+      git(simplify, "add", file);
+      const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", message], { cwd: simplify, encoding: "utf8", env: { ...process.env, ...(date && { GIT_COMMITTER_DATE: date }) } });
+      if (run.status !== 0) throw new Error(`git commit: ${run.stderr}`);
+    };
+    const asks = async (extra) => (await ask(extra)).nudge.includes("simplifying-code");
+    await start(simplify);
+    await startTurn({ session: "s2", cwd: simplify }, { env });
+    commit("src/b.js", "2\n");
+    const asked = (await ask()).nudge;
+    must(asked.includes("simplifying-code") && asked.includes("src/b.js"), `an OpenCode commit of code should ask for a simplify pass: ${asked}`);
+    must(!(await endTurn({ session: "s2", cwd: simplify, reply: VALID, harness: "opencode" }, { env, neverAdopt: [] })).nudge.includes("simplifying-code"), "a second session should not ask about the same commit again");
+    commit("src/b.js", "3\n", "fix");
+    must((await ask({ again: true })).nudge === "", "the repair turn should not ask again");
+    commit("src/b.js", "4\n");
+    must(!(await turn(simplify, { harness: "claude", reply: VALID })).nudge.includes("simplifying-code"), "a harness with a guard hook should not ask after the commit");
+    commit("README.md", "r\n", "docs");
+    must(!(await asks()), "a commit of documents only should not ask");
+    commit("src/b.js", "5\n", "theirs", "2001-01-01T00:00:00");
+    must(!(await asks()), "a commit from before the last look, such as one from a pull, should not ask");
+    commit("src/b.js", "6\n", "pushed");
+    git(simplify, "update-ref", "refs/remotes/origin/main", "HEAD");
+    must(await asks(), "a commit that the turn also pushed should ask");
+    const amended = spawnSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "--amend", "--no-edit"], { cwd: simplify, env: { ...process.env, GIT_COMMITTER_DATE: "2099-01-01T00:00:00" } });
+    must(amended.status === 0, `the amend should work: ${amended.stderr}`);
+    must(!(await asks()), "a rewritten commit with the same patch should not ask again");
+    commit("src/\u00e4.js", "1\n");
+    const named = (await ask()).nudge;
+    must(named.includes("src/\u00e4.js"), `a code file with a non-ASCII name should count: ${named}`);
+    commit("src/b.js", "7\n");
+    must(readInput("opencode", { session_id: "x" }).harness === "opencode" && readInput("copilot", { sessionId: "x" }).harness === "copilot", "the input should name its harness");
+    const quiet = await endTurn({ session: "s1", cwd: simplify, reply: VALID, harness: "opencode" }, { env: { ...env, FACTORY_SIMPLIFY_NUDGE: "off" }, neverAdopt: [] });
+    must(!quiet.nudge.includes("simplifying-code"), "the off switch should stop the ask after the commit");
 
     const compact = makeRepo("compact");
     await start(compact);
@@ -511,7 +591,7 @@ async function runCheck() {
     for (const problem of problems) console.error("finish-gate --check: FAIL " + problem);
     return 1;
   }
-  console.log("finish-gate --check: ok - change detection, result block, stale pages, one nudge, adoption, harness input and CLI fixtures pass");
+  console.log("finish-gate --check: ok - change detection, result block, stale pages, one nudge, simplify after an OpenCode commit, adoption, harness input and CLI fixtures pass");
   return 0;
 }
 
