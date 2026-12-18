@@ -262,8 +262,10 @@ async function runCheck() {
   };
   const temp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "factory-finish-gate-check-"));
   const env = { ...process.env, FACTORY_HOME: path.join(temp, "home"), FACTORY_FINISH_GATE: "" };
+  // CI has no global git identity.
+  const IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
   const git = (project, ...args) => {
-    const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: project, encoding: "utf8" });
+    const run = spawnSync("git", [...IDENTITY, ...args], { cwd: project, encoding: "utf8" });
     if (run.status !== 0) throw new Error(`git ${args[0]}: ${run.stderr}`);
     return run.stdout.trim();
   };
@@ -340,7 +342,7 @@ async function runCheck() {
     const commit = (file, text, message = "code", date = "") => {
       edit(simplify, file, text);
       git(simplify, "add", file);
-      const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", message], { cwd: simplify, encoding: "utf8", env: { ...process.env, ...(date && { GIT_COMMITTER_DATE: date }) } });
+      const run = spawnSync("git", [...IDENTITY, "commit", "-qm", message], { cwd: simplify, encoding: "utf8", env: { ...process.env, ...(date && { GIT_COMMITTER_DATE: date }) } });
       if (run.status !== 0) throw new Error(`git commit: ${run.stderr}`);
     };
     const asks = async (extra) => (await ask(extra)).nudge.includes("simplifying-code");
@@ -361,7 +363,7 @@ async function runCheck() {
     commit("src/b.js", "6\n", "pushed");
     git(simplify, "update-ref", "refs/remotes/origin/main", "HEAD");
     must(await asks(), "a commit that the turn also pushed should ask");
-    const amended = spawnSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "--amend", "--no-edit"], { cwd: simplify, env: { ...process.env, GIT_COMMITTER_DATE: "2099-01-01T00:00:00" } });
+    const amended = spawnSync("git", [...IDENTITY, "commit", "-q", "--amend", "--no-edit"], { cwd: simplify, env: { ...process.env, GIT_COMMITTER_DATE: "2099-01-01T00:00:00" } });
     must(amended.status === 0, `the amend should work: ${amended.stderr}`);
     must(!(await asks()), "a rewritten commit with the same patch should not ask again");
     commit("src/\u00e4.js", "1\n");

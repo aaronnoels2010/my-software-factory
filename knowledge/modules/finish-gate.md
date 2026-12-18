@@ -85,4 +85,4 @@ Gotchas:
 - To test the gate by hand, set `FACTORY_HOME` to a scratch folder, so that the
   test leaves no state in the real one.
 
-Basis: scripts/finish-gate.mjs@152b2b8ef41b, scripts/finish-gate-opencode.mjs@d750ea7a7bb5, scripts/install.mjs@6a4c123bd00d, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@e88915b1f574, scripts/check-report.mjs@8e6866e89852
+Basis: scripts/finish-gate.mjs@3f3f5d08371c, scripts/finish-gate-opencode.mjs@d750ea7a7bb5, scripts/install.mjs@6a4c123bd00d, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@e88915b1f574, scripts/check-report.mjs@8e6866e89852
