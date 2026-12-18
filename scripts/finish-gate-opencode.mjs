@@ -1,6 +1,8 @@
 // OpenCode plugin for the finish gate. The installer loads it from
-// ~/.config/opencode/plugins/. OpenCode calls "experimental.idle" just before
-// a session stops; a synthetic message there makes the agent continue.
+// ~/.config/opencode/plugins/. The "context" hook runs before each model
+// request: the first one starts the gate, and the setup message goes in front
+// of the messages. OpenCode calls "experimental.idle" just before a session
+// stops; a synthetic message there makes the agent continue.
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -30,6 +32,23 @@ async function setup(ctx) {
     return !session.parentID && session.location.directory === ctx.location.directory;
   };
   const input = (sessionID) => ({ session_id: sessionID, cwd: ctx.location.directory });
+  const notes = new Map();
+
+  await ctx.session.hook("context", async ({ sessionID, messages }) => {
+    try {
+      if (!started.has(sessionID)) {
+        started.add(sessionID);
+        if (await isOwn(sessionID)) {
+          const { message } = await gate("--start", input(sessionID));
+          if (message) notes.set(sessionID, message);
+        }
+      }
+      const note = notes.get(sessionID);
+      const first = messages.find(({ role }) => role === "user");
+      const added = messages.some(({ id }) => id === "factory-setup");
+      if (note && first && !added) messages.unshift({ ...first, id: "factory-setup", content: [{ type: "text", text: note }] });
+    } catch { /* without a start the first end of a turn saves the state */ }
+  });
 
   await ctx.session.hook("experimental.idle", async ({ sessionID, background }) => {
     try {
@@ -44,14 +63,8 @@ async function setup(ctx) {
   });
 
   (async () => {
-    for await (const { data } of ctx.event.subscribe({ types: ["session.execution.started"] })) {
-      try {
-        nudged.delete(data.sessionID);
-        if (started.has(data.sessionID) || !(await isOwn(data.sessionID))) continue;
-        started.add(data.sessionID);
-        await gate("--start", input(data.sessionID));
-      } catch { /* the first end of a turn saves the state instead */ }
-    }
+    // A new request ends a repair that the user stopped.
+    for await (const { data } of ctx.event.subscribe({ types: ["session.execution.started"] })) nudged.delete(data.sessionID);
   })().catch(() => {});
 }
 

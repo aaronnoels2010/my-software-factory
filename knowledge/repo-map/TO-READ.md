@@ -1,6 +1,6 @@
 # To read
 
-Files: 60 of 146. Cap: 60.
+Files: 60 of 147. Cap: 60.
 
 1. scripts/adopt-repo.mjs
 2. scripts/agents.mjs

@@ -53,7 +53,7 @@ skills/        one folder per skill
 | [reviewing-code](reviewing-code/SKILL.md) | Review a diff for findings |
 | [auditing-code](auditing-code/SKILL.md) | Audit a repository for risk |
 | [landing-changes](landing-changes/SKILL.md) | Turn parallel slices into one branch |
-| [orchestrating-factory](orchestrating-factory/SKILL.md) | Run a brief through slices unattended |
+| [orchestrating-factory](orchestrating-factory/SKILL.md) | The first skill for every request: triage, size the work, run slices |
 | [improving-factory](improving-factory/SKILL.md) | Turn repeated measured failures into isolated, reviewed candidates |
 | [maintaining-workspace-knowledge](maintaining-workspace-knowledge/SKILL.md) | Keep workspace knowledge current |
 | [authoring-skills](authoring-skills/SKILL.md) | Turn a proven procedure into a skill |

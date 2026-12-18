@@ -16,8 +16,8 @@ Code, Codex, OpenCode, Gemini, Copilot and other setups on the same inputs.
 
 A case passes when the result envelope passes
 `scripts/check-report.mjs`, its `Outcome` matches the golden value, and its
-`Chain` matches the expected chain. A leading `triaging-requests` in `Chain` is
-ignored. Check the golden set itself with
+`Chain` matches the expected chain. A leading `orchestrating-factory` and
+`triaging-requests` in `Chain` are ignored. Check the golden set itself with
 `node scripts/skill-eval.mjs --check`.
 
 Expected prompts, chains and outcomes live in `evals/routing-golden.json`. Do

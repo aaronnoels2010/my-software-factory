@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { check } from "./check-report.mjs";
 import { globToRegExp } from "./guard.mjs";
-import { HARNESSES, detectHarnesses, runPrompt } from "./harness-smoke.mjs";
+import { HARNESSES, detectHarnesses, runPrompt, withoutDoor } from "./harness-smoke.mjs";
 import { bindFactory, boundProject, casePrompt, clip, diffSnapshots, dirSnapshot, factoryFingerprint, flag, harnessRunOptions, has } from "./eval-support.mjs";
 
 const root = process.env.FACTORY_ROOT ? resolve(process.env.FACTORY_ROOT) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -68,8 +68,7 @@ function scoreText(c, text) {
   for (const problem of check(text, schema, root)) problems.push(`envelope: ${problem}`);
   const fields = fieldsOf(text);
   if (fields.Outcome !== c.expectedOutcome) problems.push(`Outcome: got "${fields.Outcome ?? ""}", expected "${c.expectedOutcome}"`);
-  const actualChain = (fields.Chain ?? "").split(" -> ").map((part) => part.trim()).filter(Boolean);
-  if (actualChain[0] === "triaging-requests") actualChain.shift();
+  const actualChain = withoutDoor((fields.Chain ?? "").split(" -> ").map((part) => part.trim()).filter(Boolean));
   if (actualChain.join(" -> ") !== c.expectedChain.join(" -> ")) {
     problems.push(`Chain: got "${actualChain.join(" -> ") || "(empty)"}", expected "${c.expectedChain.join(" -> ")}"`);
   }

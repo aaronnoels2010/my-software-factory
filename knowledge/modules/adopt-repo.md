@@ -31,6 +31,13 @@ Invariants:
 - A link at a path that adoption writes (`AGENTS.md`, `.repo-map.jsonc`,
   `knowledge/`) is followed only when it stays in the repository. Otherwise
   adoption stops before the first write.
+- `refreshInstructions` writes only the block and the `CLAUDE.md` import line.
+  An old block is replaced in place, the text around it is kept, and a missing
+  `AGENTS.md` or `CLAUDE.md` is created. `CLAUDE.md` gets `@AGENTS.md` unless it
+  has that line or links to `AGENTS.md`. A start marker without an end marker
+  is left alone. `AGENTS.md` and `CLAUDE.md` may link only to each other.
+- Stack and verify detection read only regular files up to 1 MB (`readSmall`),
+  so a clone cannot hold the start hook with a device or a pipe.
 - The finish gate runs adoption without a person; see
   `knowledge/modules/finish-gate.md`.
 - With `--run-verify`, the detected verify command runs once and its result is
@@ -53,4 +60,4 @@ Gotchas:
 - `guard.mjs` reads `Level:` and `Protected:` from `knowledge/adoption.md`; an
   edited line changes enforcement immediately.
 
-Basis: scripts/adopt-repo.mjs@089d5cf28e59, scripts/guard.mjs@bf54f75078a4, skills/adopting-repos/SKILL.md@dfed1322bc64
+Basis: scripts/adopt-repo.mjs@e88915b1f574, scripts/guard.mjs@bf54f75078a4, skills/adopting-repos/SKILL.md@87926d3d8be1

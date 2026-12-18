@@ -42,9 +42,15 @@ function git(project, args) {
   const run = spawnSync("git", args, { cwd: project, encoding: "utf8", timeout: 15000 });
   return run.status === 0 ? (run.stdout || "").trim() : null;
 }
+// A clone can make any file a device, a pipe or a huge file: read only small
+// regular files, and "" for anything else.
+function readSmall(file) {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat?.isFile() && stat.size <= 1024 * 1024 ? fs.readFileSync(file, "utf8") : "";
+}
 function readJson(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return JSON.parse(readSmall(file));
   } catch {
     return null;
   }
@@ -106,14 +112,14 @@ function detectVerify(project) {
     }
   }
   const makefile = path.join(project, "Makefile");
-  if (fs.existsSync(makefile) && /^check:/m.test(fs.readFileSync(makefile, "utf8"))) return "make check";
+  if (/^check:/m.test(readSmall(makefile))) return "make check";
   const justfile = path.join(project, "justfile");
-  if (fs.existsSync(justfile) && /^check\b/m.test(fs.readFileSync(justfile, "utf8"))) return "just check";
+  if (/^check\b/m.test(readSmall(justfile))) return "just check";
   if (fs.existsSync(path.join(project, "go.mod"))) return "go test ./...";
   if (fs.existsSync(path.join(project, "Cargo.toml"))) return "cargo test";
   if (fs.existsSync(path.join(project, "pytest.ini")) || fs.existsSync(path.join(project, "tox.ini"))) return "pytest";
   const pyproject = path.join(project, "pyproject.toml");
-  if (fs.existsSync(pyproject) && /pytest/.test(fs.readFileSync(pyproject, "utf8"))) return "pytest";
+  if (/pytest/.test(readSmall(pyproject))) return "pytest";
   return "(set the command that runs your checks)";
 }
 function readVerify(project) {
@@ -129,7 +135,7 @@ function projectBlock() {
     "## Factory work environment",
     "",
     `This repository uses the factory work environment at \`${root}\`.`,
-    "Start every request with `triaging-requests` and follow the result envelope in `scripts/report-schema.json`.",
+    "Start every request with the `orchestrating-factory` skill. It triages the request with `triaging-requests` and its route table, then sizes the work. End every reply with the result envelope in `scripts/report-schema.json`.",
     `Workspace knowledge lives in \`knowledge/MAP.md\`; adoption details are in \`knowledge/adoption.md\`.`,
     `Use the \`factory-knowledge\` MCP tools or \`node ${root}/scripts/{status,memory,context,todo,goal,handoff,adopt-repo,guard}.mjs\` for persistent state.`,
     `Before a write or outward command, run \`node ${root}/scripts/guard.mjs -- <command>\`; it enforces the \`Level:\` and \`Protected:\` lines in \`knowledge/adoption.md\`. Adoption installs \`.git/hooks/pre-commit\` and \`.git/hooks/pre-push\` guards calling the same script.`,
@@ -139,26 +145,72 @@ function projectBlock() {
 }
 // The finish gate adopts without a person, also in a clone of somebody else. A
 // link in it must not send a write to a file outside the repository.
+const INSTRUCTIONS = ["AGENTS.md", "CLAUDE.md"];
 function refuseOutsideLinks(project) {
   const root = fs.realpathSync(project);
-  for (const name of ["AGENTS.md", ".repo-map.jsonc", "knowledge", "knowledge/MAP.md", "knowledge/journal.md", "knowledge/adoption.md"]) {
+  for (const name of [...INSTRUCTIONS, ".repo-map.jsonc", "knowledge", "knowledge/MAP.md", "knowledge/journal.md", "knowledge/adoption.md"]) {
     const file = path.join(root, name);
     if (!fs.lstatSync(file, { throwIfNoEntry: false })) continue;
     let target = "";
     try { target = path.relative(root, fs.realpathSync(file)); } catch { /* a link to nothing */ }
     if (!target || path.isAbsolute(target) || /^(\.\.|\.git)([\\/]|$)/.test(target)) throw new Error(`${name} is a link that leaves the repository; nothing was written`);
+    // The instruction files may only link to each other, never to a hook or a manifest.
+    if (INSTRUCTIONS.includes(name) && !INSTRUCTIONS.includes(target)) throw new Error(`${name} is a link to ${target}; nothing was written`);
   }
 }
 function addAgentsBlock(project, actions) {
   const file = path.join(project, "AGENTS.md");
-  const prev = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  if (prev.includes(START) && prev.includes(END)) {
-    actions.skipped.push("AGENTS.md (managed block already present)");
+  const exists = fs.existsSync(file);
+  const prev = exists ? fs.readFileSync(file, "utf8") : "";
+  const block = projectBlock();
+  const start = prev.indexOf(START);
+  const end = prev.indexOf(END, start);
+  let next;
+  if (start >= 0 && end < 0) {
+    // Without the end marker the factory cannot tell its text from the user's.
+    actions.skipped.push("AGENTS.md (start marker without end marker; not changed)");
     return;
   }
-  const next = (prev.trimEnd() ? prev.trimEnd() + "\n\n" : "") + projectBlock() + "\n";
+  if (start >= 0) {
+    // An older factory version wrote another text: replace only the block.
+    if (prev.slice(start, end + END.length) === block) {
+      actions.skipped.push("AGENTS.md (managed block already present)");
+      return;
+    }
+    next = prev.slice(0, start) + block + prev.slice(end + END.length);
+  } else {
+    next = (prev.trimEnd() ? prev.trimEnd() + "\n\n" : "") + block + "\n";
+  }
   fs.writeFileSync(file, next);
-  actions.updated.push("AGENTS.md");
+  (exists ? actions.updated : actions.created).push("AGENTS.md");
+}
+// Claude Code reads CLAUDE.md, not AGENTS.md; one import line keeps one copy.
+function importAgents(project, actions) {
+  const file = path.join(project, "CLAUDE.md");
+  if (!fs.existsSync(file)) {
+    fs.writeFileSync(file, "@AGENTS.md\n");
+    actions.created.push("CLAUDE.md");
+    return;
+  }
+  const prev = fs.readFileSync(file, "utf8");
+  if (/^@AGENTS\.md\s*$/m.test(prev) || fs.realpathSync(file) === fs.realpathSync(path.join(project, "AGENTS.md"))) {
+    actions.skipped.push("CLAUDE.md (imports AGENTS.md)");
+    return;
+  }
+  fs.writeFileSync(file, `${prev.trim() ? `${prev.trimEnd()}\n\n` : ""}@AGENTS.md\n`);
+  actions.updated.push("CLAUDE.md");
+}
+function writeInstructions(project, actions) {
+  addAgentsBlock(project, actions);
+  importAgents(project, actions);
+}
+// The block and the import line, which a newer factory version can change.
+export function refreshInstructions(project) {
+  const root = path.resolve(project);
+  refuseOutsideLinks(root);
+  const actions = { created: [], updated: [], skipped: [] };
+  writeInstructions(root, actions);
+  return actions;
 }
 function writeIfMissing(file, content, actions, label = path.basename(file)) {
   if (fs.existsSync(file)) {
@@ -269,7 +321,7 @@ export function adoptRepo(opts = {}) {
     const run = spawnSync(verify, { cwd: project, shell: true, encoding: "utf8", timeout: (opts.verifyTimeout || 120) * 1000, maxBuffer: 4 * 1024 * 1024 });
     baseline = run.status === 0 ? "pass (exit 0)" : `exit ${run.status === null ? "none" : run.status}${run.signal ? ` (${run.signal})` : ""}`;
   }
-  addAgentsBlock(project, actions);
+  writeInstructions(project, actions);
   const knowledge = path.join(project, "knowledge");
   fs.mkdirSync(knowledge, { recursive: true });
   const map = `# Map\n\nRepo: ${name}. Adopted ${new Date().toISOString().slice(0, 10)}.\n\nNo modules mapped yet. Run \`node ${FACTORY_ROOT.replace(/\\/g, "/")}/scripts/repo-map-scan.mjs scan\` after editing \`.repo-map.jsonc\`, then fill one row per module:\n\n| Module | Owns | Entry point | Page |\n| --- | --- | --- | --- |\n\nGenerated repo-map pages live in \`knowledge/repo-map/\`; verify them with \`node ${FACTORY_ROOT.replace(/\\/g, "/")}/scripts/repo-map-scan.mjs verify\`.\n`;
@@ -310,8 +362,75 @@ function runCheck() {
     const scan = spawnSync(process.execPath, [path.join(FACTORY_ROOT, "scripts", "repo-map-scan.mjs"), "scan"], { cwd: nodeProject, encoding: "utf8", timeout: 30000 });
     must(scan.status === 0, `generated .repo-map.jsonc scan failed: ${scan.stdout} ${scan.stderr}`);
 
+    must(agents.includes("orchestrating-factory") && !agents.includes("Start every request with `triaging-requests`"), "the block should name orchestrating-factory as the door");
+    must(fs.readFileSync(path.join(nodeProject, "CLAUDE.md"), "utf8") === "@AGENTS.md\n" && first.created.includes("CLAUDE.md"), "a missing CLAUDE.md should import AGENTS.md");
+
     const again = adoptRepo({ project: nodeProject });
     must(again.created.length === 0 && again.skipped.some((item) => item.startsWith("AGENTS.md")) && fs.readFileSync(path.join(nodeProject, "AGENTS.md"), "utf8").split(START).length === 2, "second adoption was not idempotent");
+
+    // The four start situations of the instruction files.
+    const files = (name, agents, claude) => {
+      const project = path.join(temp, name);
+      fs.mkdirSync(project);
+      if (agents !== null) fs.writeFileSync(path.join(project, "AGENTS.md"), agents);
+      if (claude !== null) fs.writeFileSync(path.join(project, "CLAUDE.md"), claude);
+      adoptRepo({ project });
+      const read = (file) => fs.readFileSync(path.join(project, file), "utf8");
+      return { agents: read("AGENTS.md"), claude: read("CLAUDE.md") };
+    };
+    const none = files("files-none", null, null);
+    must(none.agents.startsWith(START) && none.claude === "@AGENTS.md\n", "without both files the setup should create both");
+    const onlyClaude = files("files-claude", null, "# Team rules\n");
+    must(onlyClaude.agents.startsWith(START) && onlyClaude.claude === "# Team rules\n\n@AGENTS.md\n", `an existing CLAUDE.md should keep its text and get the import: ${JSON.stringify(onlyClaude.claude)}`);
+    const onlyAgents = files("files-agents", "# Team agents\n", null);
+    must(onlyAgents.agents.startsWith("# Team agents") && onlyAgents.agents.includes(START) && onlyAgents.claude === "@AGENTS.md\n", "an existing AGENTS.md should get the block and a new CLAUDE.md");
+    const both = files("files-both", "# A\n", "# C\n\n@AGENTS.md\n");
+    must(both.claude === "# C\n\n@AGENTS.md\n", "an import that exists should not be added again");
+    const linked = path.join(temp, "files-link");
+    fs.mkdirSync(linked);
+    fs.writeFileSync(path.join(linked, "CLAUDE.md"), "# Rules\n");
+    fs.symlinkSync("CLAUDE.md", path.join(linked, "AGENTS.md"));
+    adoptRepo({ project: linked });
+    must(!fs.readFileSync(path.join(linked, "CLAUDE.md"), "utf8").includes("@AGENTS.md"), "a file should not import itself through a link");
+
+    // An old block is replaced, and only the block.
+    const old = path.join(temp, "old-block");
+    fs.mkdirSync(old);
+    fs.writeFileSync(path.join(old, "AGENTS.md"), `# Mine\n\n${START}\nStart every request with \`triaging-requests\`.\n${END}\n\nKeep me.\n`);
+    const refreshed = refreshInstructions(old);
+    const oldText = fs.readFileSync(path.join(old, "AGENTS.md"), "utf8");
+    must(refreshed.updated.includes("AGENTS.md") && oldText.startsWith("# Mine") && oldText.endsWith("Keep me.\n") && oldText.includes("orchestrating-factory") && oldText.split(START).length === 2, `an old block should be replaced in place: ${oldText}`);
+    const same = refreshInstructions(old);
+    must(same.updated.length === 0 && same.created.length === 0, "a current block should change nothing");
+
+    // A start marker without an end marker: the text after it belongs to the user.
+    const open = path.join(temp, "open-block");
+    fs.mkdirSync(open);
+    const openText = `# Mine\n\n${START}\nMY RULE\n`;
+    fs.writeFileSync(path.join(open, "AGENTS.md"), openText);
+    const openRun = refreshInstructions(open);
+    refreshInstructions(open);
+    must(fs.readFileSync(path.join(open, "AGENTS.md"), "utf8") === openText && openRun.skipped.some((item) => item.includes("end marker")), "a block without an end marker should not be changed");
+    const emptyClaude = files("files-empty", null, "");
+    must(emptyClaude.claude === "@AGENTS.md\n", `an empty CLAUDE.md should get only the import: ${JSON.stringify(emptyClaude.claude)}`);
+
+    // Files that a clone can make hostile: a device, and a link to another file inside.
+    const device = path.join(temp, "device");
+    fs.mkdirSync(device);
+    fs.symlinkSync("/dev/zero", path.join(device, "package.json"));
+    fs.symlinkSync("/dev/zero", path.join(device, "Makefile"));
+    const deviceStarted = Date.now();
+    adoptRepo({ project: device });
+    must(Date.now() - deviceStarted < 5000, "a device file should not be read");
+    for (const [name, link] of [["link-hook", "AGENTS.md"], ["link-hook-claude", "CLAUDE.md"]]) {
+      const tree = path.join(temp, name);
+      fs.mkdirSync(path.join(tree, ".husky"), { recursive: true });
+      fs.writeFileSync(path.join(tree, ".husky", "pre-commit"), "npm test\n");
+      fs.symlinkSync(".husky/pre-commit", path.join(tree, link));
+      let refused = false;
+      try { refreshInstructions(tree); } catch { refused = true; }
+      must(refused && fs.readFileSync(path.join(tree, ".husky", "pre-commit"), "utf8") === "npm test\n", `${link} should not write through a link to another file in the repository`);
+    }
 
     const pyProject = path.join(temp, "py-app");
     fs.mkdirSync(pyProject, { recursive: true });
@@ -358,7 +477,7 @@ function runCheck() {
     const outside = path.join(temp, "outside");
     fs.mkdirSync(outside);
     fs.writeFileSync(path.join(outside, "rules.md"), "mine\n");
-    for (const [name, link, target] of [["link-file", "AGENTS.md", path.join(outside, "rules.md")], ["link-folder", "knowledge", outside], ["link-absent", "AGENTS.md", path.join(outside, "absent.md")]]) {
+    for (const [name, link, target] of [["link-file", "AGENTS.md", path.join(outside, "rules.md")], ["link-folder", "knowledge", outside], ["link-absent", "AGENTS.md", path.join(outside, "absent.md")], ["link-claude", "CLAUDE.md", path.join(outside, "rules.md")]]) {
       const hostile = path.join(temp, name);
       fs.mkdirSync(hostile);
       fs.symlinkSync(target, path.join(hostile, link));

@@ -58,13 +58,20 @@ function fieldsOf(text) {
   return fields;
 }
 
+// The door skills start every chain, so a score ignores them.
+export function withoutDoor(chain) {
+  const rest = [...chain];
+  while (["orchestrating-factory", "triaging-requests"].includes(rest[0])) rest.shift();
+  return rest;
+}
+
 export function scoreReply(text, opts = {}) {
   const root = opts.root || REPO_ROOT;
   const schema = JSON.parse(fs.readFileSync(path.join(root, "scripts", "report-schema.json"), "utf8"));
   const problems = checkReport(text, schema, root).map((problem) => `envelope: ${problem}`);
   const fields = fieldsOf(text);
   const rawChain = fields.Chain ? fields.Chain.split(" -> ").map((s) => s.trim()).filter(Boolean) : [];
-  const chain = rawChain[0] === "triaging-requests" ? rawChain.slice(1) : rawChain;
+  const chain = withoutDoor(rawChain);
   const outcome = fields.Outcome || "";
   const expectedChain = opts.expectedChain || EXPECTED.chain;
   const expectedOutcome = opts.expectedOutcome || EXPECTED.outcome;
@@ -393,6 +400,8 @@ function runCheck() {
     must(okRun.ok && okRun.chain.join(" -> ") === "analyzing-data" && okRun.outcome === "answered", `valid mock failed: ${okRun.problems.join("; ")}`);
     const badRun = runHarness(definitions[1], { timeout: 10 });
     must(!badRun.ok && badRun.problems.some((problem) => problem.startsWith("envelope:")), "invalid mock must fail scoring");
+    const door = scoreReply(VALID_REPLY.replace(/^Chain:.*$/m, "Chain: orchestrating-factory -> triaging-requests -> analyzing-data"));
+    must(door.ok, `a chain that starts at the door should pass: ${door.problems.join("; ")}`);
     const direct = scoreReply(VALID_REPLY.replace(/^Chain:.*$/m, "Chain: analyzing-data"));
     must(direct.ok, "a direct analyzing-data chain must pass");
     const promptDir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-prompt-cwd-"));

@@ -1,6 +1,6 @@
 ---
 name: orchestrating-factory
-description: Runs a scoped job through plan, build, verify and review with tier subagents chosen per slice, one writer per path, and evidence the orchestrator ran itself. Use when a job has two or more slices, when work must run to the end without a person, or when the model of each subagent must be chosen on purpose.
+description: Is the first skill for every request in a factory repository. Triages the request, sizes it, and runs a job through plan, build, verify and review with tier subagents chosen per slice, one writer per path, and evidence the orchestrator ran itself. Use when any request arrives in a factory repository, when a job has two or more slices, or when work must run to the end without a person.
 ---
 
 # Orchestrating the factory
@@ -12,6 +12,18 @@ use the nearest equivalent in your harness.
 ```text
 triage -> [scope] -> [plan] -> build -> verify -> review -> report
 ```
+
+Every request starts here. Triage first with
+[triaging-requests](../triaging-requests/SKILL.md), then size the work:
+
+| Size | Do |
+| --- | --- |
+| the request names a skill | follow that skill |
+| a question | answer with evidence; no run, no plan, no subagent unless the read is long |
+| one slice | do it, run the exit test, report; no `runs/` folder |
+| two or more slices, or unattended | the full checklist below |
+
+Every size ends with the result envelope (see [Report](#report)).
 
 Track this checklist:
 

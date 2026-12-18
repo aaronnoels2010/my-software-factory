@@ -2,8 +2,9 @@
 
 Purpose: when an agent ends a turn in which files changed, sends it back one
 time if the result block is missing or wrong or if a knowledge page went stale,
-and adopts a repository that is not adopted yet. Why:
-`knowledge/decisions/0007-finish-gate.md`.
+and adopts a repository that is not adopted yet. At session start it sets up the
+repository. Why: `knowledge/decisions/0007-finish-gate.md` and
+`knowledge/decisions/0008-setup-at-session-start.md`.
 
 Entry points:
 
@@ -11,9 +12,10 @@ Entry points:
   The hooks call `--start HARNESS` and `--end HARNESS` with the hook JSON on
   stdin; `--check` runs the fixtures. It prints `{}` or
   `{"decision":"block","reason":"..."}` and always exits 0.
-- `scripts/finish-gate-opencode.mjs:1` is the OpenCode plugin. It calls the same
-  command line from `experimental.idle` and sends the reason with
-  `session.synthetic`.
+- `scripts/finish-gate-opencode.mjs:1` is the OpenCode plugin. Its `context`
+  hook runs `--start` before the first model request and puts the setup message
+  in front of the messages. It calls `--end` from `experimental.idle` and sends
+  the reason with `session.synthetic`.
 - `scripts/install.mjs:1` registers it in `registerGate`: Claude Code and Codex
   `SessionStart` and `Stop`, the file
   `~/.copilot/hooks/factory-finish-gate.json` (`sessionStart`, `agentStop`) and
@@ -21,6 +23,15 @@ Entry points:
 
 Invariants:
 
+- `--start` first runs `setUp`: it adopts a repository without
+  `knowledge/adoption.md`, or calls `refreshInstructions` in an adopted one. It
+  prints the message for the agent in the field of each harness
+  (`startAnswer`). The setup runs before the first snapshot, so its files are
+  not a change. `keptOut` excludes the temporary folders, the home folder,
+  `factory.adopt false` and the factory itself; `FACTORY_GATE_TEST_ROOT=<dir>`
+  lifts the temp rule only for repositories inside that folder (fixtures and
+  live tests). A compact start changes no file. A setup error becomes the
+  message, so the agent tells the user.
 - The state is one small file per session and repository in `~/.factory/gate/`:
   the commit, a hash of the changed files and the stale pages. It holds no text
   of the reply. Files older than 30 days are removed at a session start.
@@ -61,4 +72,4 @@ Gotchas:
 - To test the gate by hand, set `FACTORY_HOME` to a scratch folder, so that the
   test leaves no state in the real one.
 
-Basis: scripts/finish-gate.mjs@843d2bda6db5, scripts/finish-gate-opencode.mjs@3dd1d642dee2, scripts/install.mjs@125327eea02b, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@089d5cf28e59, scripts/check-report.mjs@8e6866e89852
+Basis: scripts/finish-gate.mjs@7e2531c5fa49, scripts/finish-gate-opencode.mjs@d750ea7a7bb5, scripts/install.mjs@90846c2e0d15, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@e88915b1f574, scripts/check-report.mjs@8e6866e89852

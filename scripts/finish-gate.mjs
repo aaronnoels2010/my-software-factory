@@ -82,10 +82,30 @@ function locate({ session, cwd }, env) {
   return root ? { root, file: stateFile(session, root, env) } : null;
 }
 
-export async function startTurn(input, { env = process.env } = {}) {
+// Adopt the repository, or bring its instructions up to date. Returns what the
+// agent must hear, or "".
+async function setUp(root, neverAdopt) {
+  if (keptOut(root, neverAdopt)) return "";
+  if (!fs.existsSync(path.join(root, "knowledge", "adoption.md"))) return adopt(root, "when this session started");
+  const { refreshInstructions } = await import("./adopt-repo.mjs");
+  const { created, updated } = refreshInstructions(root);
+  const changed = [...created, ...updated];
+  return changed.length ? `The factory updated the instructions of this repository: ${changed.join(", ")}. ${DOOR}` : "";
+}
+
+// The setup runs before the first snapshot, so its files are not a change.
+export async function startTurn(input, { env = process.env, neverAdopt = NEVER_ADOPT } = {}) {
   const place = locate(input, env);
-  // Compaction can happen in the middle of a turn, so it keeps the state.
-  if (!place || (input.source === "compact" && fs.existsSync(place.file))) return;
+  if (!place) return { message: "" };
+  // Compaction can happen in the middle of a turn, so it keeps the state and
+  // changes no file.
+  if (input.source === "compact" && fs.existsSync(place.file)) return { message: "" };
+  let message = "";
+  try {
+    message = await setUp(place.root, neverAdopt);
+  } catch (error) {
+    message = `The factory could not set up this repository: ${error.message}. Tell the user.`;
+  }
   save(place.file, snapshot(place.root), await stalePages(place.root));
   const oldest = Date.now() - STATE_DAYS * 24 * 60 * 60 * 1000;
   const dir = path.dirname(place.file);
@@ -93,25 +113,36 @@ export async function startTurn(input, { env = process.env } = {}) {
     const file = path.join(dir, name);
     if (fs.statSync(file).mtimeMs < oldest) fs.rmSync(file, { force: true });
   }
+  return { message };
+}
+
+// Never adopt or change: temporary folders, the home folder, a repository that
+// says no, and the factory itself.
+function keptOut(root, neverAdopt) {
+  const inside = (dir) => `${real(root)}/`.startsWith(`${real(dir)}/`);
+  if (neverAdopt.some(inside) || real(root) === real(os.homedir())) return true;
+  if (fs.existsSync(path.join(root, "skills", "orchestrating-factory", "SKILL.md"))) return true;
+  return git(root, ["config", "--type=bool", "factory.adopt"])?.trim() === "false";
 }
 
 // Adopt when the agent worked here. A commit that a remote branch already has
 // came in with a pull, and one older than the last look with a branch switch.
 function mayAdopt(root, before, now, neverAdopt) {
-  const inside = (dir) => `${real(root)}/`.startsWith(`${real(dir)}/`);
-  if (neverAdopt.some(inside) || real(root) === real(os.homedir())) return false;
-  if (git(root, ["config", "--type=bool", "factory.adopt"])?.trim() === "false") return false;
+  if (keptOut(root, neverAdopt)) return false;
   if (now.work !== before.work) return true;
   const committed = Number(git(root, ["log", "-1", "--format=%ct"]));
   return committed >= Math.floor(before.savedAt / 1000) && !git(root, ["branch", "-r", "--contains", "HEAD"])?.trim();
 }
 
-async function adopt(root) {
+const DOOR = "Every request in this repository starts with the orchestrating-factory skill, as AGENTS.md says.";
+
+async function adopt(root, reason) {
   const { adoptRepo } = await import("./adopt-repo.mjs");
   const { created, updated, verify } = adoptRepo({ project: root });
   return [
-    `The factory adopted this repository, because files changed in it. Created or updated: ${[...created, ...updated].join(", ")}.`,
-    `Tell the user about it. Check that the Verify line in knowledge/adoption.md is right (now: ${verify}).`,
+    `The factory adopted this repository ${reason}. Created or updated: ${[...created, ...updated].join(", ")}.`,
+    DOOR,
+    `Tell the user about it, and that git config factory.adopt false keeps a repository out. Check that the Verify line in knowledge/adoption.md is right (now: ${verify}).`,
     created.some((item) => item.includes("pre-push")) && "The git pre-push hook refuses every push at level L1, also one that the user types. The user can set Level: L2 in knowledge/adoption.md, or run the push with FACTORY_LEVEL=L2.",
   ].filter(Boolean).join(" ");
 }
@@ -128,7 +159,7 @@ export async function endTurn(input, { env = process.env, neverAdopt = NEVER_ADO
   const judge = before && !input.again;
   let adopted = fs.existsSync(path.join(root, "knowledge", "adoption.md"));
   if (judge && !adopted && mayAdopt(root, before, now, neverAdopt)) {
-    items.push(await adopt(root));
+    items.push(await adopt(root, "because files changed in it"));
     adopted = true;
     now = snapshot(root);
   }
@@ -214,7 +245,7 @@ async function runCheck() {
   const edit = (project, file, text) => fs.writeFileSync(path.join(project, file), text);
   // The fixtures live in the temp folder, where the gate never adopts by default.
   const turn = (project, extra = {}) => endTurn({ session: "s1", cwd: project, reply: "Done.", ...extra }, { env, neverAdopt: [] });
-  const start = (project, extra = {}) => startTurn({ session: "s1", cwd: project, ...extra }, { env });
+  const start = (project, extra = {}, more = {}) => startTurn({ session: "s1", cwd: project, ...extra }, { env, ...more });
   try {
     const repo = makeRepo("repo");
     await start(repo);
@@ -288,6 +319,38 @@ async function runCheck() {
     edit(damaged, "src/b.js", "3\n");
     must((await turn(damaged)).nudge !== "", "a damaged state should be replaced");
 
+    // Setup at session start.
+    const opened = makeRepo("opened", false);
+    const setup = await start(opened, {}, { neverAdopt: [] });
+    must(setup.message.includes("adopted") && setup.message.includes("orchestrating-factory") && fs.existsSync(path.join(opened, "knowledge", "adoption.md")) && fs.readFileSync(path.join(opened, "CLAUDE.md"), "utf8") === "@AGENTS.md\n", `a session start should adopt a repository: ${setup.message}`);
+    must((await turn(opened)).nudge === "", "the files of the setup should not count as a change");
+    must((await start(opened, {}, { neverAdopt: [] })).message === "", "a second start should change nothing");
+    const older = makeRepo("older");
+    edit(older, "AGENTS.md", "# Ours\n\n<!-- factory:start -->\nStart every request with `triaging-requests`.\n<!-- factory:end -->\n");
+    const refreshed = await start(older, {}, { neverAdopt: [] });
+    must(refreshed.message.includes("updated") && fs.readFileSync(path.join(older, "AGENTS.md"), "utf8").includes("orchestrating-factory") && fs.readFileSync(path.join(older, "AGENTS.md"), "utf8").startsWith("# Ours"), `a session start should replace an old block: ${refreshed.message}`);
+    const own = makeRepo("factory-copy", false);
+    fs.mkdirSync(path.join(own, "skills", "orchestrating-factory"), { recursive: true });
+    edit(own, "skills/orchestrating-factory/SKILL.md", "# Skill\n");
+    must((await start(own, {}, { neverAdopt: [] })).message === "" && !fs.existsSync(path.join(own, "AGENTS.md")), "the factory itself should not be adopted");
+    const keptOut = makeRepo("kept-out", false);
+    git(keptOut, "config", "factory.adopt", "false");
+    must((await start(keptOut, {}, { neverAdopt: [] })).message === "" && !fs.existsSync(path.join(keptOut, "AGENTS.md")), "factory.adopt=false should keep a repository out at the start");
+    must((await start(makeRepo("in-temp", false))).message === "", "a repository in the temp folder should not be adopted at the start");
+    must((await start(older)).message === "", "an adopted repository in the temp folder should not be changed at the start");
+    edit(older, "AGENTS.md", "# Ours\n\n<!-- factory:start -->\nOld text.\n<!-- factory:end -->\n");
+    git(older, "add", "-A");
+    git(older, "commit", "-qm", "old block");
+    await start(older);
+    await start(older, { source: "compact" }, { neverAdopt: [] });
+    must(fs.readFileSync(path.join(older, "AGENTS.md"), "utf8").includes("Old text."), "a compact start should not refresh the block");
+    must((await turn(older)).nudge === "", "a compact start should not change files in the middle of a turn");
+    const hostileStart = makeRepo("hostile-start", false);
+    fs.writeFileSync(path.join(temp, "outside.md"), "mine\n");
+    fs.symlinkSync(path.join(temp, "outside.md"), path.join(hostileStart, "AGENTS.md"));
+    const failed = await start(hostileStart, {}, { neverAdopt: [] });
+    must(failed.message.includes("could not set up"), `a failed setup should be told to the agent: ${failed.message}`);
+
     // Adoption.
     const fresh = makeRepo("fresh", false);
     await start(fresh);
@@ -352,29 +415,39 @@ async function runCheck() {
 
     // The OpenCode plugin, with a stand-in for OpenCode.
     const { default: plugin } = await import("./finish-gate-opencode.mjs");
+    let context;
     const open = makeRepo("open");
     const sent = [];
     let idle;
     let begin;
     const sessions = { main: { location: { directory: open } }, child: { parentID: "main", location: { directory: open } }, far: { location: { directory: commits } } };
-    const saved = { home: process.env.FACTORY_HOME, gate: process.env.FACTORY_FINISH_GATE };
+    const saved = { home: process.env.FACTORY_HOME, gate: process.env.FACTORY_FINISH_GATE, temp: process.env.FACTORY_GATE_TEST_ROOT };
     process.env.FACTORY_HOME = env.FACTORY_HOME;
     process.env.FACTORY_FINISH_GATE = "";
+    process.env.FACTORY_GATE_TEST_ROOT = temp;
     try {
       await plugin.setup({
         location: { directory: open },
         event: { subscribe: async function* () { for (;;) yield await new Promise((resolve) => { begin = (sessionID) => resolve({ type: "session.execution.started", data: { sessionID } }); }); } },
         session: {
-          hook: async (name, run) => { if (name === "experimental.idle") idle = run; },
+          hook: async (name, run) => { if (name === "experimental.idle") idle = run; if (name === "context") context = run; },
           get: async ({ sessionID }) => sessions[sessionID],
           context: async () => [{ type: "assistant", content: [{ type: "reasoning", text: "Hm" }, { type: "text", text: "Done." }] }],
           synthetic: async (message) => { sent.push(message); },
         },
       });
-      begin("main");
-      const states = () => fs.readdirSync(path.join(env.FACTORY_HOME, "gate")).length;
-      const had = states();
-      for (let i = 0; i < 100 && states() === had; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      const request = () => ({ sessionID: "main", messages: [{ id: "u1", role: "user", content: [{ type: "text", text: "Hi" }] }] });
+      const first = request();
+      await context(first);
+      must(first.messages.length === 2 && first.messages[0].role === "user" && first.messages[0].content[0].text.includes("orchestrating-factory") && first.messages[1].id === "u1", `opencode should get the setup message before the first request: ${JSON.stringify(first.messages)}`);
+      const second = request();
+      await context(second);
+      must(second.messages.length === 2, "opencode should keep the setup message in each request of the session");
+      await context(second);
+      must(second.messages.length === 2, "opencode should add the setup message once to a list that it sees again");
+      const child = { ...request(), sessionID: "child" };
+      await context(child);
+      must(child.messages.length === 1, "a child session should get no setup message");
       edit(open, "src/b.js", "2\n");
       await idle({ sessionID: "child", background: [] });
       await idle({ sessionID: "far", background: [] });
@@ -394,7 +467,7 @@ async function runCheck() {
       await idle({ sessionID: "main", background: [] });
       must(sent.length === 3, "a repair that the user stopped should not excuse the next turn");
     } finally {
-      for (const [key, value] of [["FACTORY_HOME", saved.home], ["FACTORY_FINISH_GATE", saved.gate]]) {
+      for (const [key, value] of [["FACTORY_HOME", saved.home], ["FACTORY_FINISH_GATE", saved.gate], ["FACTORY_GATE_TEST_ROOT", saved.temp]]) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
@@ -405,7 +478,18 @@ async function runCheck() {
     const call = (mode, harness, input, more = {}) => spawnSync(process.execPath, [self, mode, harness], { encoding: "utf8", input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...more } });
     const cli = makeRepo("cli");
     const hook = { session_id: "c", cwd: cli, last_assistant_message: "Done.", stop_hook_active: false };
-    must(call("--start", "claude", hook).stdout.trim() === "{}", "a start should print an empty object");
+    must(call("--start", "claude", hook).stdout.trim() === "{}", "a start without a setup should print an empty object");
+    const elsewhere = makeRepo("cli-elsewhere", false);
+    must(call("--start", "claude", { session_id: "c", cwd: elsewhere }, { FACTORY_GATE_TEST_ROOT: path.join(temp, "other") }).stdout.trim() === "{}", "the test root should lift the temp rule only inside that folder");
+    const shapes = { claude: (out) => out.hookSpecificOutput?.hookEventName === "SessionStart" && out.hookSpecificOutput.additionalContext, codex: (out) => out.hookSpecificOutput?.additionalContext, copilot: (out) => out.additionalContext, opencode: (out) => out.message };
+    for (const [harness, read] of Object.entries(shapes)) {
+      const fresh = makeRepo(`cli-${harness}`, false);
+      const input = harness === "copilot" ? { sessionId: "c", cwd: fresh } : { session_id: "c", cwd: fresh };
+      const out = call("--start", harness, input, { FACTORY_GATE_TEST_ROOT: temp });
+      let text = "";
+      try { text = read(JSON.parse(out.stdout)) || ""; } catch { /* checked below */ }
+      must(text.includes("orchestrating-factory"), `${harness} should get the setup message at the start: ${out.stdout} ${out.stderr}`);
+    }
     edit(cli, "src/b.js", "2\n");
     const off = call("--end", "claude", hook, { FACTORY_FINISH_GATE: "off" });
     must(off.status === 0 && off.stdout.trim() === "{}", "the gate should be silent when it is off");
@@ -431,6 +515,13 @@ async function runCheck() {
   return 0;
 }
 
+// Each harness reads a message at session start from its own field.
+function startAnswer(harness, message) {
+  if (harness === "copilot") return { additionalContext: message };
+  if (harness === "opencode") return { message };
+  return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: message } };
+}
+
 async function main(argv) {
   const [mode, harness] = argv;
   if (mode === "--check") return runCheck();
@@ -442,9 +533,15 @@ async function main(argv) {
   try {
     if (process.env.FACTORY_FINISH_GATE !== "off") {
       const input = readInput(harness, JSON.parse(fs.readFileSync(0, "utf8")));
-      if (mode === "--start") await startTurn(input);
-      else {
-        const { nudge } = await endTurn(input);
+      // For fixtures only: they live in the temp folder, which is never adopted.
+      // The temp rule is lifted only inside the folder that the fixture names.
+      const testRoot = process.env.FACTORY_GATE_TEST_ROOT;
+      const options = testRoot && input.cwd && `${real(input.cwd)}/`.startsWith(`${real(testRoot)}/`) ? { neverAdopt: [] } : {};
+      if (mode === "--start") {
+        const { message } = await startTurn(input, options);
+        if (message) answer = startAnswer(harness, message);
+      } else {
+        const { nudge } = await endTurn(input, options);
         if (nudge) answer = { decision: "block", reason: nudge };
       }
     }

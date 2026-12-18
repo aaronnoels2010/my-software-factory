@@ -114,7 +114,7 @@ export function bindFactory(project, temp, opts = {}) {
   const instructions = [
     "# Factory under evaluation",
     "",
-    `Use the factory content at \`${boundRoot}\` for this task. Start with its triaging-requests skill and route table.`,
+    `Use the factory content at \`${boundRoot}\` for this task. Start with its orchestrating-factory skill, which triages with its route table.`,
     "Do not use installed global skills, hooks or configuration; they are not part of this evaluation.",
     "",
   ].join("\n");

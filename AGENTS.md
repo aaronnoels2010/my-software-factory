@@ -17,15 +17,22 @@ stores plus a rebuildable context index under `~/.factory/memory/`,
 
 ## Start here
 
+Every request starts with
+[orchestrating-factory](skills/orchestrating-factory/SKILL.md). It does this:
+
 1. The request names a skill. Read that skill and follow it.
-2. Otherwise read [triaging-requests](skills/triaging-requests/SKILL.md). Its
-   [route table](skills/triaging-requests/references/route-table.md) gives the
-   chain, the model tier and the expected outcome for each kind of request.
+2. Otherwise triage with [triaging-requests](skills/triaging-requests/SKILL.md).
+   Its [route table](skills/triaging-requests/references/route-table.md) gives
+   the chain, the model tier and the expected outcome for each kind of request.
 3. A question: answer with evidence. No run, no plan, no subagent unless the
    read is long.
 4. A job with one slice: do it, run the exit test, report. No `runs/` folder.
-5. A job with two or more slices, or a request to run unattended:
-   [orchestrating-factory](skills/orchestrating-factory/SKILL.md).
+5. A job with two or more slices, or a request to run unattended: the full
+   orchestration checklist.
+
+When a session starts in a git repository, the factory adopts it or brings its
+`AGENTS.md` block up to date; see
+[decision 0008](knowledge/decisions/0008-setup-at-session-start.md).
 
 ## Model tiers
 

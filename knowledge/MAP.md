@@ -40,6 +40,7 @@ None yet. A flow page is written on the second ask of the same question. See `qu
 | 0005 | The harness runs the loop; the runner, gate and trace scripts are removed | accepted |
 | 0006 | Portable work environment: one installer for every harness, persistent memory and context stores, general work skills | accepted |
 | 0007 | A finish gate nudges one time and adopts repositories | accepted |
+| 0008 | Set up each repository at session start; orchestrating-factory is the door | accepted |
 
 ## Not here
 

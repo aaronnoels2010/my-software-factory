@@ -114,8 +114,12 @@ things: the reply ends with a correct result block, and no knowledge page went
 stale in the turn. If something is wrong, it sends the agent back one time with
 the list. The second time the agent always finishes.
 
-**The gate adopts repositories.** When an agent changes files in a git
-repository without `knowledge/adoption.md`, the gate runs `adopt-repo.mjs` there.
+**The gate adopts repositories.** When a session starts in a git repository
+without `knowledge/adoption.md`, the gate runs `adopt-repo.mjs` there. In an
+adopted repository it brings the `AGENTS.md` block and the `@AGENTS.md` line in
+`CLAUDE.md` up to date. The block says that every request starts with
+`orchestrating-factory`. When the start hook did not run, the gate adopts the
+repository after the first file change.
 This writes `AGENTS.md`, `knowledge/` and `.repo-map.jsonc` and installs the git
 pre-commit and pre-push hooks. At level L1 the pre-push hook refuses every push,
 also your own. You can control this:
