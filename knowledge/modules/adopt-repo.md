@@ -53,4 +53,4 @@ Gotchas:
 - `guard.mjs` reads `Level:` and `Protected:` from `knowledge/adoption.md`; an
   edited line changes enforcement immediately.
 
-Basis: scripts/adopt-repo.mjs@089d5cf28e59, scripts/guard.mjs@db8fbd91cabf, skills/adopting-repos/SKILL.md@dfed1322bc64
+Basis: scripts/adopt-repo.mjs@089d5cf28e59, scripts/guard.mjs@bf54f75078a4, skills/adopting-repos/SKILL.md@dfed1322bc64

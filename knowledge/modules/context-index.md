@@ -62,4 +62,4 @@ Gotchas:
   outside those globs are not searched. Use `rg` or widen the globs when a
   question reaches beyond the index.
 
-Basis: scripts/context-index.mjs@d116a1e78e14, scripts/workspace-store.mjs@574328e3a585, scripts/knowledge-mcp.mjs@fba5d58ab22b, scripts/status.mjs@54f274cbc2f9, scripts/doctor.mjs@a2f8e3f14611, scripts/install.mjs@b17d374983e1
+Basis: scripts/context-index.mjs@d116a1e78e14, scripts/workspace-store.mjs@574328e3a585, scripts/knowledge-mcp.mjs@fba5d58ab22b, scripts/status.mjs@54f274cbc2f9, scripts/doctor.mjs@9730eee8bc5e, scripts/install.mjs@125327eea02b

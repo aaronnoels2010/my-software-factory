@@ -38,4 +38,4 @@ Depended on by: nothing
 - Codex SessionStart hooks must be trusted once with `/hooks` before they run; the installer prints that reminder.
 - Cursor keeps user rules in its settings, and Continue and Qwen have no global instruction file; they receive skills (Cursor also MCP) but no managed block.
 
-Basis: scripts/link-skills.sh@f9556a2624e3, scripts/check-links.mjs@c9021a2a3458, scripts/install.mjs@b17d374983e1, scripts/doctor.mjs@a2f8e3f14611, scripts/memory-prime.mjs@8c5e54c10bcb, scripts/handoff.mjs@534a2099905f, scripts/adopt-repo.mjs@089d5cf28e59, scripts/guard.mjs@db8fbd91cabf, scripts/status.mjs@54f274cbc2f9, scripts/harness-smoke.mjs@00c95ef86b09
+Basis: scripts/link-skills.sh@f9556a2624e3, scripts/check-links.mjs@c9021a2a3458, scripts/install.mjs@125327eea02b, scripts/doctor.mjs@9730eee8bc5e, scripts/memory-prime.mjs@927221b3ee37, scripts/handoff.mjs@534a2099905f, scripts/adopt-repo.mjs@089d5cf28e59, scripts/guard.mjs@bf54f75078a4, scripts/status.mjs@54f274cbc2f9, scripts/harness-smoke.mjs@00c95ef86b09

@@ -38,4 +38,4 @@ Gotchas:
 - Secrets never belong in the handoff; the CLI redacts known patterns, but
   reference the secret location instead of relying on redaction.
 
-Basis: scripts/handoff.mjs@534a2099905f, scripts/memory-prime.mjs@8c5e54c10bcb, skills/handing-off-work/SKILL.md@f4fec47e61d1
+Basis: scripts/handoff.mjs@534a2099905f, scripts/memory-prime.mjs@927221b3ee37, skills/handing-off-work/SKILL.md@f4fec47e61d1

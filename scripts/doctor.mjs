@@ -22,9 +22,16 @@ function has(argv, name) {
   return argv.includes(name);
 }
 
-function gitBlobHash(file) {
-  const buf = fs.readFileSync(file);
+function blobHash(buf) {
   return crypto.createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex").slice(0, 12);
+}
+
+// git hashes the LF form of a text file; a core.autocrlf checkout holds CRLF. Accept both.
+function gitBlobHashes(file) {
+  const buf = fs.readFileSync(file);
+  const raw = blobHash(buf);
+  if (buf.includes(0) || !buf.includes("\r\n")) return [raw];
+  return [raw, blobHash(Buffer.from(buf.toString("latin1").replace(/\r\n/g, "\n"), "latin1"))];
 }
 
 function listMarkdown(dir) {
@@ -57,7 +64,7 @@ export function scanKnowledge(canonical, source) {
           break;
         }
       }
-      refs.push({ file: path.relative(canonical, file), refPath, expected: match[2], resolved });
+      refs.push({ file: path.relative(canonical, file).replace(/\\/g, "/"), refPath, expected: match[2], resolved });
     }
   }
   const stale = [];
@@ -71,12 +78,12 @@ export function scanKnowledge(canonical, source) {
       continue;
     }
     checked++;
-    if (!hashes.has(ref.resolved)) hashes.set(ref.resolved, gitBlobHash(ref.resolved));
+    if (!hashes.has(ref.resolved)) hashes.set(ref.resolved, gitBlobHashes(ref.resolved));
     const actual = hashes.get(ref.resolved);
-    if (actual === ref.expected) continue;
+    if (actual.includes(ref.expected)) continue;
     const label = `${ref.file}: ${ref.refPath}@${ref.expected}`;
     staleRefs.push(label);
-    stale.push(`${label} is stale (now ${actual})`);
+    stale.push(`${label} is stale (now ${actual[actual.length - 1]})`);
   }
   return { total: refs.length, checked, unresolved, stale, staleRefs };
 }
@@ -299,9 +306,10 @@ function runCheck() {
     fs.mkdirSync(path.join(scanRoot, "knowledge"), { recursive: true });
     fs.writeFileSync(path.join(root, "outside.txt"), "x\n");
     fs.writeFileSync(path.join(scanRoot, "in.txt"), "x\n");
-    fs.writeFileSync(path.join(scanRoot, "knowledge", "p.md"), "Basis: ../outside.txt@000000000000, in.txt@000000000000\n");
+    fs.writeFileSync(path.join(scanRoot, "crlf.txt"), "a\r\nb\r\n");
+    fs.writeFileSync(path.join(scanRoot, "knowledge", "p.md"), `Basis: ../outside.txt@000000000000, in.txt@000000000000, crlf.txt@${blobHash(Buffer.from("a\nb\n"))}\n`);
     const scan = scanKnowledge(scanRoot);
-    check("the knowledge scan stays inside its folder and names each stale reference", JSON.stringify(scan.staleRefs) === JSON.stringify(["knowledge/p.md: in.txt@000000000000"]), JSON.stringify(scan));
+    check("the knowledge scan stays inside its folder, accepts the LF hash of a CRLF file and names each stale reference", JSON.stringify(scan.staleRefs) === JSON.stringify(["knowledge/p.md: in.txt@000000000000"]), JSON.stringify(scan));
 
     const claudeSettingsFile = path.join(home, ".claude", "settings.json");
     const brokenSettings = JSON.parse(fs.readFileSync(claudeSettingsFile, "utf8"));
