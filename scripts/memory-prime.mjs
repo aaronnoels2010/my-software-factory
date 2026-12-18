@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // SessionStart hook output: refresh the global memory digest and print it plus
 // open goals and todos for this folder as additionalContext. Claude Code, Codex and Gemini
-// hook events accept this JSON; an empty store prints {} so the hook stays silent.
+// hook events accept this JSON; the "copilot" argument prints the flat Copilot CLI form.
+// An empty store prints {} so the hook stays silent.
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -181,7 +182,10 @@ function main(argv) {
     }
   }
   try {
-    process.stdout.write(JSON.stringify(prime(process.env)) + "\n");
+    const out = prime(process.env);
+    // Copilot CLI reads additionalContext at the top level, not under hookSpecificOutput.
+    const flat = argv.includes("copilot") && out.hookSpecificOutput ? { additionalContext: out.hookSpecificOutput.additionalContext } : out;
+    process.stdout.write(JSON.stringify(flat) + "\n");
   } catch {
     process.stdout.write("{}\n");
   }

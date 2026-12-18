@@ -24,10 +24,12 @@ It needs no shell, no git and no dependency. It:
 5. Adds session priming for detected harnesses: a SessionStart hook runs
    `memory-prime.mjs` (global digest plus open project goals and todos) for
    Claude Code, Codex and Gemini, and OpenCode gets the digest path in its
-   `instructions`. The hook prints the digest, goals and todos as
-   `additionalContext`; Codex requires trusting the hook once with `/hooks`.
-6. Adds guard hooks for Claude Code (PreToolUse), Codex (PreToolUse) and Gemini
-   (BeforeTool) that call `guard.mjs --hook` before shell and file-write tools.
+   `instructions`. Copilot gets the same SessionStart hook in its own file,
+   `~/.copilot/hooks/factory.json`. The hook prints the digest, goals and todos
+   as `additionalContext`; Codex requires trusting the hook once with `/hooks`.
+6. Adds guard hooks for Claude Code (PreToolUse), Codex (PreToolUse), Gemini
+   (BeforeTool) and Copilot (PreToolUse in `~/.copilot/hooks/factory.json`)
+   that call `guard.mjs --hook` before shell and file-write tools.
 7. Adds the finish gate for Claude Code, Codex, Copilot and OpenCode (see
    [Finish gate](#finish-gate)).
 8. Writes `~/.factory/install-manifest.json` for `--uninstall`.

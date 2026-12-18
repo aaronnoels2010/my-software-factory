@@ -256,13 +256,15 @@ export function checkHook(input, opts = {}) {
   const data = input && typeof input === "object" ? input : {};
   const project = path.resolve(opts.project || data.cwd || process.cwd());
   const tool = String(data.tool_name || data.toolName || "");
-  const ti = (data.tool_input && typeof data.tool_input === "object" && data.tool_input) || (data.toolInput && typeof data.toolInput === "object" && data.toolInput) || {};
+  // Copilot CLI passes an apply_patch call as a raw patch string.
+  const rawInput = typeof data.tool_input === "string" ? { command: data.tool_input } : null;
+  const ti = (data.tool_input && typeof data.tool_input === "object" && data.tool_input) || (data.toolInput && typeof data.toolInput === "object" && data.toolInput) || rawInput || {};
   const lower = tool.toLowerCase();
   const level = opts.level || process.env.FACTORY_LEVEL || readLevel(project) || "L1";
   if (/^(?:bash|shell|run_shell_command|exec_command|shell_command)$/.test(lower) || lower.includes("bash") || lower.includes("shell")) {
     return { ...checkCommand(ti.command ?? ti.cmd, { ...opts, project }), tool };
   }
-  if (lower === "apply_patch" || lower === "applypatch") {
+  if (lower === "apply_patch" || lower === "applypatch" || (rawInput && /^\*\*\* (?:Add|Update|Delete) File:/m.test(rawInput.command))) {
     const files = patchPaths(ti.command ?? ti.patch ?? ti.input ?? "");
     const blocked = [];
     if (!files.length) blocked.push("apply_patch has no file paths to check");
@@ -539,6 +541,7 @@ function runCheck() {
     must(!checkHook({ cwd: project, tool_name: "write_file", tool_input: { file_path: "docs/adr/0001.md" } }).ok, "Gemini write_file hook should block protected path");
     must(!checkHook({ cwd: project, tool_name: "run_shell_command", tool_input: { command: "git push origin main" } }).ok, "Gemini shell hook should block push");
     must(!checkHook({ cwd: project, tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: CODEOWNERS\n@@\n-a\n+b\n*** End Patch\n" } }).ok, "Codex apply_patch hook should block protected path");
+    must(!checkHook({ cwd: project, tool_name: "Edit", tool_input: "*** Begin Patch\n*** Update File: CODEOWNERS\n@@\n-a\n+b\n*** End Patch\n" }).ok, "Copilot string patch hook should block protected path");
     const blockedHook = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--hook"], { encoding: "utf8", input: JSON.stringify({ cwd: project, tool_name: "Bash", tool_input: { command: "git push origin main" } }) });
     must(blockedHook.status === 2 && blockedHook.stderr.includes("BLOCKED") && blockedHook.stdout === "", `hook CLI block failed: ${blockedHook.status} ${blockedHook.stdout} ${blockedHook.stderr}`);
     const allowedHook = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--hook"], { encoding: "utf8", input: JSON.stringify({ cwd: project, tool_name: "Bash", tool_input: { command: "npm test" } }) });

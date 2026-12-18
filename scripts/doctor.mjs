@@ -97,6 +97,7 @@ function hookPresent(entry) {
   try {
     const data = JSON.parse(fs.readFileSync(entry.file, "utf8"));
     const groups = data.hooks && data.hooks[entry.hook || "PreToolUse"];
+    if (entry.kind === "copilot-hook") return Array.isArray(groups) && groups.some((h) => typeof h.command === "string" && h.command.includes(entry.value));
     return Array.isArray(groups) && groups.some((g) => Array.isArray(g.hooks) && g.hooks.some((h) => typeof h.command === "string" && h.command.includes(entry.value)));
   } catch {
     return false;
