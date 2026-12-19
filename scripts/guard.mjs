@@ -5,7 +5,7 @@
 //   node scripts/guard.mjs [--project DIR] [--level L0|L1|L2] [--json] -- <command...>
 //   node scripts/guard.mjs [--project DIR] [--level L0|L1|L2] [--json] --path FILE
 //   node scripts/guard.mjs [--project DIR] [--level L0|L1|L2] [--json] --staged | --pre-push
-//   node scripts/guard.mjs --hook < hook-input.json
+//   node scripts/guard.mjs --hook [antigravity] < hook-input.json
 //   node scripts/guard.mjs --check
 import fs from "node:fs";
 import path from "node:path";
@@ -252,17 +252,47 @@ function patchPaths(text) {
   return paths;
 }
 
+function firstString(list) {
+  return Array.isArray(list) ? list.find((item) => typeof item === "string" && item) : undefined;
+}
+function pickWorkspace(data, target) {
+  if (!data || typeof data !== "object") return undefined;
+  if (typeof data.cwd === "string" && data.cwd) return data.cwd;
+  const workspaces = Array.isArray(data.workspacePaths) ? data.workspacePaths.filter((p) => typeof p === "string" && p) : [];
+  if (typeof target === "string" && path.isAbsolute(target) && workspaces.length) {
+    const abs = path.resolve(target);
+    const matching = workspaces
+      .map((ws) => path.resolve(ws))
+      .filter((ws) => abs === ws || abs.startsWith(ws + path.sep))
+      .sort((a, b) => b.length - a.length);
+    if (matching.length) return matching[0];
+  }
+  return firstString(workspaces);
+}
+function hookCwd(data, opts = {}, ti = null) {
+  if (opts.project) return path.resolve(opts.project);
+  if (ti && typeof (ti.Cwd ?? ti.cwd) === "string" && (ti.Cwd ?? ti.cwd)) return path.resolve(ti.Cwd ?? ti.cwd);
+  const target = ti && (ti.Path ?? ti.file_path ?? ti.filePath ?? ti.path ?? ti.target_file ?? ti.targetFile ?? ti.TargetFile ?? ti.notebook_path);
+  return path.resolve(pickWorkspace(data, target) || process.cwd());
+}
+
 export function checkHook(input, opts = {}) {
   const data = input && typeof input === "object" ? input : {};
-  const project = path.resolve(opts.project || data.cwd || process.cwd());
-  const tool = String(data.tool_name || data.toolName || "");
+  const call = data.toolCall && typeof data.toolCall === "object" ? data.toolCall : null;
+  const tool = String(call?.name || data.tool_name || data.toolName || "");
   // Copilot CLI passes an apply_patch call as a raw patch string.
   const rawInput = typeof data.tool_input === "string" ? { command: data.tool_input } : null;
-  const ti = (data.tool_input && typeof data.tool_input === "object" && data.tool_input) || (data.toolInput && typeof data.toolInput === "object" && data.toolInput) || rawInput || {};
+  const ti =
+    (call?.args && typeof call.args === "object" && call.args) ||
+    (data.tool_input && typeof data.tool_input === "object" && data.tool_input) ||
+    (data.toolInput && typeof data.toolInput === "object" && data.toolInput) ||
+    rawInput ||
+    {};
+  const project = hookCwd(data, opts, ti);
   const lower = tool.toLowerCase();
   const level = opts.level || process.env.FACTORY_LEVEL || readLevel(project) || "L1";
-  if (/^(?:bash|shell|run_shell_command|exec_command|shell_command)$/.test(lower) || lower.includes("bash") || lower.includes("shell")) {
-    return { ...checkCommand(ti.command ?? ti.cmd, { ...opts, project }), tool };
+  if (/^(?:bash|shell|run_shell_command|run_command|exec_command|shell_command)$/.test(lower) || lower.includes("bash") || lower.includes("shell")) {
+    return { ...checkCommand(ti.CommandLine ?? ti.command ?? ti.cmd, { ...opts, project }), tool };
   }
   if (lower === "apply_patch" || lower === "applypatch" || (rawInput && /^\*\*\* (?:Add|Update|Delete) File:/m.test(rawInput.command))) {
     const files = patchPaths(ti.command ?? ti.patch ?? ti.input ?? "");
@@ -273,7 +303,7 @@ export function checkHook(input, opts = {}) {
     }
     return { ok: blocked.length === 0, level, tool, files, blocked };
   }
-  const file = ti.file_path ?? ti.filePath ?? ti.path ?? ti.target_file ?? ti.targetFile ?? ti.notebook_path;
+  const file = ti.Path ?? ti.file_path ?? ti.filePath ?? ti.path ?? ti.target_file ?? ti.targetFile ?? ti.TargetFile ?? ti.notebook_path;
   const isFile = file !== undefined && (/(?:write|edit|replace|create|patch)/.test(lower) || /^(?:write|edit|multiedit|notebookedit|write_file|replace|edit_file|write_to_file|multi_edit)$/.test(lower));
   if (isFile) return { ...checkPath(String(file), { ...opts, project, kind: "write" }), tool };
   return { ok: true, skipped: true, tool, level, blocked: [] };
@@ -540,6 +570,25 @@ function runCheck() {
     must(checkHook({ cwd: project, tool_name: "Read", tool_input: { file_path: path.join(project, "docs", "adr", "0001.md") } }).skipped, "Read tool should be skipped by guard hook");
     must(!checkHook({ cwd: project, tool_name: "write_file", tool_input: { file_path: "docs/adr/0001.md" } }).ok, "Gemini write_file hook should block protected path");
     must(!checkHook({ cwd: project, tool_name: "run_shell_command", tool_input: { command: "git push origin main" } }).ok, "Gemini shell hook should block push");
+    must(!checkHook({ cwd: project, toolCall: { name: "run_command", args: { CommandLine: "git push origin main" } } }).ok, "Antigravity run_command hook should block push");
+    must(checkHook({ cwd: project, toolCall: { name: "run_command", args: { CommandLine: "npm test" } } }).ok, "Antigravity run_command hook should allow tests");
+    must(!checkHook({ cwd: project, toolCall: { name: "write_file", args: { Path: path.join(project, "docs", "adr", "0001.md") } } }).ok, "Antigravity write_file hook should block protected path");
+    must(!checkHook({ cwd: project, toolCall: { name: "edit_file", args: { Path: "CODEOWNERS" } } }).ok, "Antigravity edit_file hook should block protected path");
+    must(checkHook({ cwd: project, toolCall: { name: "read_file", args: { Path: "CODEOWNERS" } } }).skipped, "Antigravity read_file hook should be skipped");
+    const agBlocked = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--hook", "antigravity"], { encoding: "utf8", input: JSON.stringify({ cwd: project, toolCall: { name: "run_command", args: { CommandLine: "git push origin main" } } }) });
+    const agBlockedJson = JSON.parse(agBlocked.stdout || "{}");
+    must(agBlocked.status === 0 && agBlockedJson.decision === "deny" && String(agBlockedJson.reason || "").includes("BLOCKED"), `Antigravity hook CLI deny failed: ${agBlocked.status} ${agBlocked.stdout} ${agBlocked.stderr}`);
+    const agAllowed = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--hook", "antigravity"], { encoding: "utf8", input: JSON.stringify({ cwd: project, toolCall: { name: "run_command", args: { CommandLine: "npm test" } } }) });
+    must(agAllowed.status === 0 && JSON.parse(agAllowed.stdout || "{}").decision === "allow", `Antigravity hook CLI allow failed: ${agAllowed.status} ${agAllowed.stdout} ${agAllowed.stderr}`);
+    const agBad = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--hook", "antigravity"], { encoding: "utf8", input: "not json" });
+    must(agBad.status === 0 && JSON.parse(agBad.stdout || "{}").decision === "deny", `Antigravity hook invalid input should deny with exit 0: ${agBad.status} ${agBad.stdout}`);
+    const agNull = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--hook", "antigravity"], { encoding: "utf8", input: "null" });
+    must(agNull.status === 0 && JSON.parse(agNull.stdout || "{}").decision === "allow", `Antigravity hook JSON null should allow with exit 0: ${agNull.status} ${agNull.stdout}`);
+    const ws2 = fs.mkdtempSync(path.join(project, "ws2-"));
+    fs.mkdirSync(path.join(ws2, "knowledge"), { recursive: true });
+    fs.writeFileSync(path.join(ws2, "knowledge", "adoption.md"), "Level: L0\nProtected: secret.txt\n");
+    must(!checkHook({ workspacePaths: [none, ws2], toolCall: { name: "write_file", args: { Path: path.join(ws2, "secret.txt") } } }).ok, "Antigravity multi-workspace write should check matching workspace");
+    must(!checkHook({ workspacePaths: [none], toolCall: { name: "run_command", args: { CommandLine: "git commit -m x", Cwd: ws2 } } }).ok, "Antigravity run_command Cwd should override workspacePaths[0]");
     must(!checkHook({ cwd: project, tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: CODEOWNERS\n@@\n-a\n+b\n*** End Patch\n" } }).ok, "Codex apply_patch hook should block protected path");
     must(!checkHook({ cwd: project, tool_name: "Edit", tool_input: "*** Begin Patch\n*** Update File: CODEOWNERS\n@@\n-a\n+b\n*** End Patch\n" }).ok, "Copilot string patch hook should block protected path");
     const blockedHook = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--hook"], { encoding: "utf8", input: JSON.stringify({ cwd: project, tool_name: "Bash", tool_input: { command: "git push origin main" } }) });
@@ -595,23 +644,30 @@ function main(argv) {
     level: flag(argv, "--level"),
   };
   if (has(argv, "--hook")) {
+    const explicitAntigravity = argv.includes("antigravity");
+    const deny = (reason, isAg = explicitAntigravity) => {
+      if (isAg) {
+        process.stdout.write(JSON.stringify({ decision: "deny", reason }) + "\n");
+        return 0;
+      }
+      process.stderr.write(`${reason}\n`);
+      return 2;
+    };
     let input;
     try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch (error) {
-      process.stderr.write(`guard: BLOCKED (invalid hook input: ${error.message})\n`);
-      return 2;
+      return deny(`guard: BLOCKED (invalid hook input: ${error.message})`);
     }
-    const result = checkHook(input, opts);
+    const data = input && typeof input === "object" ? input : {};
+    const antigravity = explicitAntigravity || Boolean(data.toolCall && typeof data.toolCall === "object");
+    const result = checkHook(data, opts);
     if (!result.ok) {
-      process.stderr.write(`guard: BLOCKED (level ${result.level})\n`);
-      for (const reason of result.blocked) process.stderr.write(`- ${reason}\n`);
-      return 2;
+      const lines = [`guard: BLOCKED (level ${result.level})`, ...result.blocked.map((reason) => `- ${reason}`)];
+      return deny(lines.join("\n"), antigravity);
     }
     // Only a shell command has a `line`; the nudge never blocks on its own error.
-    const nudge = result.line === undefined ? null : nudgeCommit(result.line, opts.project || input.cwd || process.cwd());
-    if (nudge) {
-      process.stderr.write(`guard: NUDGE\n${nudge}\n`);
-      return 2;
-    }
+    const nudge = result.line === undefined ? null : nudgeCommit(result.line, hookCwd(data, opts, data.toolCall?.args || data.tool_input || data.toolInput));
+    if (nudge) return deny(`guard: NUDGE\n${nudge}`, antigravity);
+    if (antigravity) process.stdout.write(JSON.stringify({ decision: "allow" }) + "\n");
     return 0;
   }
   const pathArg = flag(argv, "--path");
@@ -642,11 +698,17 @@ function main(argv) {
 }
 
 if (process.argv[1] && (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) || process.argv[1].endsWith("guard.mjs"))) {
+  const argv = process.argv.slice(2);
   try {
-    process.exitCode = main(process.argv.slice(2));
+    process.exitCode = main(argv);
   } catch (error) {
-    console.error("guard: " + error.message);
-    process.exitCode = 1;
+    if (has(argv, "--hook") && argv.includes("antigravity")) {
+      process.stdout.write(JSON.stringify({ decision: "deny", reason: `guard: ${error.message}` }) + "\n");
+      process.exitCode = 0;
+    } else {
+      console.error("guard: " + error.message);
+      process.exitCode = 1;
+    }
   }
 }
 export { runCheck as checkGuard };

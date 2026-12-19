@@ -16,27 +16,30 @@ It needs no shell, no git and no dependency. It:
    `~/.agents/skills` folder is always filled, because Codex, OpenCode, Cline
    and other harnesses read it.
 3. Adds a managed `<!-- factory:start -->` block to the harness instruction
-   file (Claude Code, Codex, Gemini, OpenCode, Copilot and Windsurf), so the
-   harness finds the skills, the MCP server, the status and smoke commands and
-   the CLI fallbacks.
+   file (Claude Code, Codex, Gemini, Antigravity via `~/.gemini/GEMINI.md`,
+   OpenCode, Copilot and Windsurf), so the harness finds the skills, the MCP
+   server, the status and smoke commands and the CLI fallbacks.
 4. Registers the `factory-knowledge` MCP server with the client CLI where one
    exists, or merges it into the client config file.
 5. Adds session priming for detected harnesses: a SessionStart hook runs
    `memory-prime.mjs` (global digest plus open project goals and todos) for
-   Claude Code, Codex and Gemini, and OpenCode gets the digest path in its
-   `instructions`. Copilot gets the same SessionStart hook in its own file,
-   `~/.copilot/hooks/factory.json`. The hook prints the digest, goals and todos
-   as `additionalContext`; Codex requires trusting the hook once with `/hooks`.
+   Claude Code, Codex, Gemini and Antigravity (`~/.gemini/config/hooks.json`),
+   and OpenCode gets the digest path in its `instructions`. Copilot gets the
+   same SessionStart hook in its own file, `~/.copilot/hooks/factory.json`. The
+   hook prints the digest, goals and todos as `additionalContext` (or
+   `injectSteps` for Antigravity); Codex requires trusting the hook once with
+   `/hooks`.
 6. Adds guard hooks for Claude Code (PreToolUse), Codex (PreToolUse), Gemini
-   (BeforeTool) and Copilot (PreToolUse in `~/.copilot/hooks/factory.json`)
-   that call `guard.mjs --hook` before shell and file-write tools.
+   (BeforeTool), Antigravity (PreToolUse in `~/.gemini/config/hooks.json`) and
+   Copilot (PreToolUse in `~/.copilot/hooks/factory.json`) that call
+   `guard.mjs --hook` before shell and file-write tools.
    The same hook stops the first `git commit` of code changes one time per
    `HEAD` and set of code files and asks the agent for a `simplifying-code` pass.
    OpenCode has no guard hook, so there the finish gate asks for the pass after
    a commit of code in the turn. Set `FACTORY_SIMPLIFY_NUDGE=off` to switch
    both off.
-7. Adds the finish gate for Claude Code, Codex, Copilot and OpenCode (see
-   [Finish gate](#finish-gate)).
+7. Adds the finish gate for Claude Code, Codex, Copilot, OpenCode and
+   Antigravity (see [Finish gate](#finish-gate)).
 8. Writes `~/.factory/install-manifest.json` for `--uninstall`.
 
 Reinstall is safe: it replaces `scripts/`, `skills/`, `knowledge/`, `evals/`
@@ -64,6 +67,7 @@ and `docs/` and removes skills the new version no longer ships. It keeps
 | OpenCode | `~/.config/opencode/skills` | `~/.config/opencode/AGENTS.md` | `~/.config/opencode/opencode.json` |
 | Cursor | `~/.cursor/skills` | - | `~/.cursor/mcp.json` |
 | Gemini | `~/.gemini/skills` | `~/.gemini/GEMINI.md` | `~/.gemini/settings.json` |
+| Antigravity | `~/.gemini/config/skills` | `~/.gemini/GEMINI.md` | `~/.gemini/config/mcp_config.json` |
 | Windsurf | `~/.codeium/windsurf/skills` | `~/.codeium/windsurf/memories/global_rules.md` | `~/.codeium/windsurf/mcp_config.json` |
 | Continue | `~/.continue/skills` | - | - |
 | Qwen | `~/.qwen/skills` | - | - |
@@ -144,6 +148,7 @@ by an agent.
 | Codex | `~/.codex/hooks.json` | trust it once with `/hooks`; not proved in a live session |
 | Copilot | `~/.copilot/hooks/factory-finish-gate.json` | `sessionStart` and `agentStop` |
 | OpenCode | `~/.config/opencode/plugins/factory-finish-gate.js` | uses the hook `experimental.idle`, proved on 2.5.1 |
+| Antigravity | `~/.gemini/config/hooks.json` | `SessionStart` and `Stop` (`factory-finish-gate`); reads `transcript_full.jsonl` when truncated |
 
 ## Status and harness smoke
 
@@ -208,7 +213,9 @@ substitution, or with a script that the line writes and runs.
 after `--`. Exit status 2 means blocked; `--json` prints the decision.
 `--hook` reads the tool event from stdin and blocks shell commands, file
 writes and Codex `apply_patch` targets through the same checks; the installer
-registers it as a pre-tool hook in Claude Code, Codex and Gemini. `--staged`
+registers it as a pre-tool hook in Claude Code, Codex, Gemini, Antigravity and
+Copilot. For Antigravity (`--hook antigravity`), it exits 0 and emits
+`{"decision":"allow"}` or `{"decision":"deny","reason":"..."}` on stdout. `--staged`
 checks staged git files and `--pre-push` blocks an outward push; adopt-repo
 installs both as git hooks.
 
@@ -290,9 +297,10 @@ project folder; `block`, `reopen` and `done` move one goal, and `clear` removes
 completed goals.
 
 The installer primes sessions with the latest handoff, digest plus open project
-goals and todos: Claude Code, Codex and Gemini run `node <factory>/scripts/memory-prime.mjs`
-as a SessionStart hook, and OpenCode loads `digest.md` through its
-`instructions` (its MCP tools cover goals and todos). Run
+goals and todos: Claude Code, Codex, Gemini and Antigravity run
+`node <factory>/scripts/memory-prime.mjs` as a SessionStart hook (Antigravity
+reads `cwd` from stdin and emits `injectSteps`), and OpenCode loads `digest.md`
+through its `instructions` (its MCP tools cover goals and todos). Run
 `node <factory>/scripts/doctor.mjs --fix` if a config loses the hook.
 
 ### Evidence ledger and route advice

@@ -20,6 +20,15 @@ const BOOTSTRAP_END = "<!-- factory:end -->";
 function hasBin(bin) {
   try { return spawnSync(process.platform === "win32" ? "where" : "which", [bin], { encoding: "utf8", timeout: 15000 }).status === 0; } catch { return false; }
 }
+function detectAntigravity(home) {
+  return (
+    existsSync(join(home, ".gemini", "config")) ||
+    existsSync(join(home, ".gemini", "antigravity")) ||
+    existsSync(join(home, ".gemini", "antigravity-cli")) ||
+    existsSync(join(home, ".gemini", "antigravity-ide")) ||
+    hasBin("agy")
+  );
+}
 const HARNESS_SKILLS = [
   { harness: "claude", dir: (h) => join(h, ".claude", "skills"), detect: (h) => existsSync(join(h, ".claude")) || hasBin("claude") },
   { harness: "agents", dir: (h) => join(h, ".agents", "skills"), detect: () => true },
@@ -28,6 +37,7 @@ const HARNESS_SKILLS = [
   { harness: "opencode", dir: (h) => join(h, ".config", "opencode", "skills"), detect: (h) => existsSync(join(h, ".config", "opencode")) || hasBin("opencode") },
   { harness: "cursor", dir: (h) => join(h, ".cursor", "skills"), detect: (h) => existsSync(join(h, ".cursor")) },
   { harness: "gemini", dir: (h) => join(h, ".gemini", "skills"), detect: (h) => existsSync(join(h, ".gemini")) || hasBin("gemini") },
+  { harness: "antigravity", dir: (h) => join(h, ".gemini", "config", "skills"), detect: detectAntigravity },
   { harness: "windsurf", dir: (h) => join(h, ".codeium", "windsurf", "skills"), detect: (h) => existsSync(join(h, ".codeium", "windsurf")) },
   { harness: "continue", dir: (h) => join(h, ".continue", "skills"), detect: (h) => existsSync(join(h, ".continue")) },
   { harness: "qwen", dir: (h) => join(h, ".qwen", "skills"), detect: (h) => existsSync(join(h, ".qwen")) },
@@ -38,7 +48,7 @@ function detectTargets(home) {
 function instructionFile(harness, home) {
   if (harness === "claude") return join(home, ".claude", "CLAUDE.md");
   if (harness === "codex") return join(home, ".codex", "AGENTS.md");
-  if (harness === "gemini") return join(home, ".gemini", "GEMINI.md");
+  if (harness === "gemini" || harness === "antigravity") return join(home, ".gemini", "GEMINI.md");
   if (harness === "opencode") return join(home, ".config", "opencode", "AGENTS.md");
   if (harness === "copilot") return join(home, ".copilot", "copilot-instructions.md");
   if (harness === "windsurf") return join(home, ".codeium", "windsurf", "memories", "global_rules.md");
@@ -67,7 +77,7 @@ function bootstrapText(canonical) {
     `- \`node ${root}/scripts/skill-eval.mjs --live\` runs the routing golden prompts through installed harness CLIs and writes a report`,
     `- \`node ${root}/scripts/handoff.mjs --summary ... --next ...\` writes a session handoff with goals, todos, context, digest, changed files and verification command; secrets are redacted and the latest handoff is injected at session start where supported`,
     `- \`node ${root}/scripts/adopt-repo.mjs [project]\` adopts a repository: detect stack and verify command, a Level and Protected paths, write knowledge/adoption.md, MAP.md, journal.md and starter .repo-map.jsonc`,
-    `- \`node ${root}/scripts/guard.mjs [--level L0|L1|L2] -- <command>\` or \`--path FILE\` blocks acts above the level, protected paths and secret-looking arguments (exit 2), and its hook stops the first \`git commit\` of code one time for a \`simplifying-code\` pass, while in OpenCode the finish gate asks for that pass after the commit (\`FACTORY_SIMPLIFY_NUDGE=off\` switches both off); Claude Code, Codex, Gemini and Copilot receive PreToolUse/BeforeTool hook entries, and \`adopt-repo.mjs\` installs git pre-commit and pre-push guards`,
+    `- \`node ${root}/scripts/guard.mjs [--level L0|L1|L2] -- <command>\` or \`--path FILE\` blocks acts above the level, protected paths and secret-looking arguments (exit 2), and its hook stops the first \`git commit\` of code one time for a \`simplifying-code\` pass, while in OpenCode the finish gate asks for that pass after the commit (\`FACTORY_SIMPLIFY_NUDGE=off\` switches both off); Claude Code, Codex, Gemini, Antigravity and Copilot receive PreToolUse/BeforeTool hook entries, and \`adopt-repo.mjs\` installs git pre-commit and pre-push guards`,
     `- \`node ${root}/scripts/run-record.mjs new|slice|status|log|report|check\` creates and checks runs/<id>/RUN.md for unattended work`,
     `- \`node ${root}/scripts/doctor.mjs\` checks the installed copy, harnesses, MCP configs and stores`,
     `- Every reply ends with the result envelope in \`scripts/report-schema.json\`; validate it with \`node ${root}/scripts/check-report.mjs\`.`,
@@ -204,6 +214,25 @@ function removeCopilotHook(file, event, marker) {
     else writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
   } catch { /* unreadable config: remove by hand */ }
 }
+// Antigravity reads named hook objects from ~/.gemini/config/hooks.json.
+function mergeAntigravityHook(file, name, event, list) {
+  const data = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  data[name] = data[name] && typeof data[name] === "object" ? data[name] : {};
+  data[name][event] = list;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+}
+function removeAntigravityHook(file, name, event) {
+  if (!existsSync(file)) return;
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    if (!data[name] || typeof data[name] !== "object") return;
+    delete data[name][event];
+    if (Object.keys(data[name]).length === 0) delete data[name];
+    if (Object.keys(data).length === 0) rmSync(file, { force: true });
+    else writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+  } catch { /* unreadable config: remove by hand */ }
+}
 function mergeOpencodeInstructions(file, digestFile) {
   const data = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   const list = Array.isArray(data.instructions) ? data.instructions : [];
@@ -254,6 +283,14 @@ function registerPriming(canonical, home, targets) {
   if (configured.has("gemini")) {
     addHook("gemini", join(home, ".gemini", "settings.json"), "SessionStart", { hooks: [{ type: "command", command: `node "${script}" gemini`, timeout: 10000 }] });
   }
+  if (configured.has("antigravity")) {
+    const file = join(home, ".gemini", "config", "hooks.json");
+    try {
+      mergeAntigravityHook(file, "factory-priming", "SessionStart", [{ type: "command", command: `node "${script}" antigravity`, timeout: 10 }]);
+      lines.push(`antigravity: digest hook in ${file}`);
+      entries.push({ harness: "antigravity", file, kind: "antigravity-hook", name: "factory-priming", hook: "SessionStart", value: script });
+    } catch (e) { lines.push(`antigravity: priming FAILED (${e.message})`); }
+  }
   if (configured.has("opencode")) {
     try {
       const file = join(home, ".config", "opencode", "opencode.json");
@@ -294,6 +331,14 @@ function registerGuard(canonical, home, targets) {
   if (configured.has("gemini")) {
     addHook("gemini", join(home, ".gemini", "settings.json"), "BeforeTool", { matcher: "run_shell_command|write_file|replace|edit_file|write_to_file", hooks: [{ type: "command", name: "factory-guard", command: `node "${script}" --hook`, timeout: 10000 }] });
   }
+  if (configured.has("antigravity")) {
+    const file = join(home, ".gemini", "config", "hooks.json");
+    try {
+      mergeAntigravityHook(file, "factory-guard", "PreToolUse", [{ matcher: "run_command|write_file|edit_file|write_to_file|replace", hooks: [{ type: "command", command: `node "${script}" --hook antigravity`, timeout: 10 }] }]);
+      lines.push(`antigravity: guard hook (PreToolUse) in ${file}`);
+      entries.push({ harness: "antigravity", file, kind: "antigravity-hook", name: "factory-guard", hook: "PreToolUse", value: script });
+    } catch (e) { lines.push(`antigravity: guard FAILED (${e.message})`); }
+  }
   return { lines, entries };
 }
 function registerGate(canonical, home, targets) {
@@ -331,9 +376,14 @@ function registerGate(canonical, home, targets) {
     const plugin = pathToFileURL(join(canonical, "scripts", "finish-gate-opencode.mjs")).href;
     add("opencode", file, { kind: "file", value: plugin }, () => writeFileSync(file, `export { default } from ${JSON.stringify(plugin)};\n`));
   }
+  if (configured.has("antigravity")) {
+    const file = join(home, ".gemini", "config", "hooks.json");
+    add("antigravity", file, { kind: "antigravity-hook", name: "factory-finish-gate", hook: "SessionStart", value: script }, () => mergeAntigravityHook(file, "factory-finish-gate", "SessionStart", [{ type: "command", command: command("--start", "antigravity"), timeout: 10 }]));
+    add("antigravity", file, { kind: "antigravity-hook", name: "factory-finish-gate", hook: "Stop", value: script }, () => mergeAntigravityHook(file, "factory-finish-gate", "Stop", [{ type: "command", command: command("--end", "antigravity"), timeout: 10 }]));
+  }
   return { lines, entries };
 }
-function registerMcp(canonical, home, noCli = false) {
+function registerMcp(canonical, home, noCli = false, configured = new Set()) {
   const server = join(canonical, "scripts", "knowledge-mcp.mjs");
   const lines = [];
   const files = [];
@@ -353,13 +403,14 @@ function registerMcp(canonical, home, noCli = false) {
   if (!noCli && hasBin("claude")) spawnSync("claude", ["mcp", "remove", "factory-knowledge", "--scope", "user"], { encoding: "utf8", timeout: 60000 });
   run("claude", "claude", ["mcp", "add", "factory-knowledge", "--scope", "user", "--", "node", server]);
   const jsonConfigs = [
-    { harness: "copilot", dir: join(home, ".copilot"), file: join(home, ".copilot", "mcp-config.json"), extra: { type: "stdio" } },
-    { harness: "cursor", dir: join(home, ".cursor"), file: join(home, ".cursor", "mcp.json") },
-    { harness: "gemini", dir: join(home, ".gemini"), file: join(home, ".gemini", "settings.json") },
-    { harness: "windsurf", dir: join(home, ".codeium", "windsurf"), file: join(home, ".codeium", "windsurf", "mcp_config.json") },
+    { harness: "copilot", file: join(home, ".copilot", "mcp-config.json"), extra: { type: "stdio" }, found: existsSync(join(home, ".copilot")) || hasBin("copilot") },
+    { harness: "cursor", file: join(home, ".cursor", "mcp.json"), found: existsSync(join(home, ".cursor")) },
+    { harness: "gemini", file: join(home, ".gemini", "settings.json"), found: existsSync(join(home, ".gemini")) },
+    { harness: "antigravity", file: join(home, ".gemini", "config", "mcp_config.json"), found: configured.has("antigravity") },
+    { harness: "windsurf", file: join(home, ".codeium", "windsurf", "mcp_config.json"), found: existsSync(join(home, ".codeium", "windsurf")) },
   ];
   for (const cfg of jsonConfigs) {
-    if (!existsSync(cfg.dir) && !(cfg.harness === "copilot" && hasBin("copilot"))) continue;
+    if (!cfg.found) continue;
     try {
       mergeJsonMcp(cfg.file, server, cfg.extra);
       lines.push(`${cfg.harness}: registered in ${cfg.file}`);
@@ -426,11 +477,12 @@ function runInstall(opts = {}) {
   const bootstrap = bootstrapText(canonical);
   for (const t of targets) {
     const file = instructionFile(t.harness, home);
-    if (!file) continue;
+    if (!file || instructions.includes(file)) continue;
     applyBlock(file, bootstrap);
     instructions.push(file);
   }
-  const registered = opts.skipMcp ? { lines: ["mcp registration skipped"], files: [] } : registerMcp(canonical, home, !!opts.noCli);
+  const configured = new Set(targets.map((t) => t.harness));
+  const registered = opts.skipMcp ? { lines: ["mcp registration skipped"], files: [] } : registerMcp(canonical, home, !!opts.noCli, configured);
   const mcp = registered.lines;
   const priming = registerPriming(canonical, home, targets);
   const guards = registerGuard(canonical, home, targets);
@@ -455,19 +507,16 @@ function runUninstall(opts = {}) {
     for (const p of m.placements || []) { if (existsSync(p.to)) { rmSync(p.to, { recursive: true, force: true }); removed++; } }
     for (const file of m.instructions || []) removeBlock(file);
     for (const file of m.mcpFiles || []) removeMcp(file);
-    for (const entry of m.priming || []) {
+    const removeEntry = (entry, fallbackHook) => {
       if (entry.kind === "instructions") removeOpencodeInstructions(entry.file, entry.value);
       else if (entry.kind === "copilot-hook") removeCopilotHook(entry.file, entry.hook, entry.value);
-      else if (entry.kind === "hook") removeHookJson(entry.file, entry.hook || "SessionStart", entry.value);
-    }
-    for (const entry of m.guards || []) {
-      if (entry.kind === "copilot-hook") removeCopilotHook(entry.file, entry.hook, entry.value);
-      else if (entry.kind === "hook") removeHookJson(entry.file, entry.hook || "PreToolUse", entry.value);
-    }
-    for (const entry of m.gates || []) {
-      if (entry.kind === "hook") removeHookJson(entry.file, entry.hook, entry.value);
-      else rmSync(entry.file, { force: true });
-    }
+      else if (entry.kind === "antigravity-hook") removeAntigravityHook(entry.file, entry.name, entry.hook);
+      else if (entry.kind === "hook") removeHookJson(entry.file, entry.hook || fallbackHook, entry.value);
+      else if (entry.kind === "file") rmSync(entry.file, { force: true });
+    };
+    for (const entry of m.priming || []) removeEntry(entry, "SessionStart");
+    for (const entry of m.guards || []) removeEntry(entry, "PreToolUse");
+    for (const entry of m.gates || []) removeEntry(entry, "Stop");
   } catch { /* manifest unreadable: still remove the canonical copy */ }
   if (existsSync(canonical)) {
     const keep = new Set(STORE_DIRS);
@@ -531,7 +580,8 @@ function runFixtures() {
     mkdirSync(join(home, ".claude"), { recursive: true });
     mkdirSync(join(home, ".cursor"), { recursive: true });
     mkdirSync(join(home, ".codex"), { recursive: true });
-    mkdirSync(join(home, ".gemini"), { recursive: true });
+    mkdirSync(join(home, ".gemini", "config"), { recursive: true });
+    writeFileSync(join(home, ".gemini", "config", "hooks.json"), JSON.stringify({ "user-hook": { SessionStart: [{ type: "command", command: "echo user" }] } }, null, 2) + "\n");
     mkdirSync(join(home, ".config", "opencode"), { recursive: true });
     mkdirSync(join(home, ".copilot"), { recursive: true });
     mkdirSync(join(home, ".codeium", "windsurf", "memories"), { recursive: true });
@@ -563,6 +613,11 @@ function runFixtures() {
     const copilotHookFile = join(home, ".copilot", "hooks", "factory.json");
     const copilotHooks = JSON.parse(readFileSync(copilotHookFile, "utf8"));
     check("install registers Copilot priming and guard hooks in its own hook file", copilotHooks.version === 1 && JSON.stringify(copilotHooks.hooks?.SessionStart || "").includes("memory-prime.mjs") && JSON.stringify(copilotHooks.hooks?.PreToolUse || "").includes("guard.mjs") && JSON.stringify(copilotHooks.hooks?.PreToolUse || "").includes("--hook"), "copilot hooks");
+    const agHookFile = join(home, ".gemini", "config", "hooks.json");
+    const agHooks = JSON.parse(readFileSync(agHookFile, "utf8"));
+    const agMcpFile = join(home, ".gemini", "config", "mcp_config.json");
+    check("install places skills and MCP config for Antigravity", existsSync(join(home, ".gemini", "config", "skills", "triaging-requests", "SKILL.md")) && JSON.parse(readFileSync(agMcpFile, "utf8")).mcpServers?.["factory-knowledge"]?.command === "node" && r1.instructions.filter((f) => f === join(home, ".gemini", "GEMINI.md")).length === 1, "antigravity skills/mcp");
+    check("install registers Antigravity priming, guard and finish-gate hooks in hooks.json", agHooks["user-hook"] && agHooks["factory-priming"]?.SessionStart?.[0]?.command.includes("memory-prime.mjs") && agHooks["factory-priming"]?.SessionStart?.[0]?.timeout === 10 && agHooks["factory-guard"]?.PreToolUse?.[0]?.matcher.includes("run_command") && agHooks["factory-guard"]?.PreToolUse?.[0]?.hooks?.[0]?.command.includes("--hook antigravity") && agHooks["factory-finish-gate"]?.SessionStart?.[0]?.command.includes("--start antigravity") && agHooks["factory-finish-gate"]?.Stop?.[0]?.command.includes("--end antigravity"), JSON.stringify(agHooks));
     const primeDir = join(root, "prime-memory");
     mkdirSync(primeDir, { recursive: true });
     writeFileSync(join(primeDir, "memory.jsonl"), JSON.stringify({ id: "m-prime", scope: "global", kind: "preference", text: "Prefer small checks", createdAt: "2026-01-01T00:00:00.000Z" }) + "\n");
@@ -577,6 +632,19 @@ function runFixtures() {
     let copilotPrimeJson = {};
     try { copilotPrimeJson = JSON.parse(copilotPrime.stdout); } catch { /* checked below */ }
     check("memory-prime copilot prints flat additionalContext", copilotPrime.status === 0 && typeof copilotPrimeJson.additionalContext === "string" && copilotPrimeJson.additionalContext.includes("Prefer small checks") && !copilotPrimeJson.hookSpecificOutput, copilotPrime.stdout + copilotPrime.stderr);
+    const agProject = join(root, "ag-project");
+    mkdirSync(agProject, { recursive: true });
+    const agGoalDir = join(root, "ag-goal");
+    mkdirSync(agGoalDir, { recursive: true });
+    writeFileSync(join(agGoalDir, "goals.jsonl"), JSON.stringify({ id: "g-ag", objective: "Ship ag stdin goal", status: "active", project: agProject, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }) + "\n");
+    const agEnv = { ...process.env, FACTORY_MEMORY_DIR: primeDir, FACTORY_TODO_DIR: join(root, "prime-todo"), FACTORY_GOAL_DIR: agGoalDir };
+    const agPrime = spawnSync(process.execPath, [join(r1.canonical, "scripts", "memory-prime.mjs"), "antigravity"], { cwd: root, encoding: "utf8", input: JSON.stringify({ cwd: agProject }), env: agEnv });
+    let agPrimeJson = {};
+    try { agPrimeJson = JSON.parse(agPrime.stdout); } catch { /* checked below */ }
+    const agWsPrime = spawnSync(process.execPath, [join(r1.canonical, "scripts", "memory-prime.mjs"), "antigravity"], { cwd: root, encoding: "utf8", input: JSON.stringify({ workspacePaths: [agProject] }), env: agEnv });
+    let agWsPrimeJson = {};
+    try { agWsPrimeJson = JSON.parse(agWsPrime.stdout); } catch { /* checked below */ }
+    check("memory-prime antigravity reads cwd and workspacePaths from stdin and prints injectSteps", agPrime.status === 0 && agPrimeJson.injectSteps?.[0]?.systemMessage?.systemMessage?.includes("Prefer small checks") && agPrimeJson.injectSteps[0].systemMessage.systemMessage.includes("Ship ag stdin goal") && !agPrimeJson.hookSpecificOutput && agWsPrime.status === 0 && agWsPrimeJson.injectSteps?.[0]?.systemMessage?.systemMessage?.includes("Ship ag stdin goal"), agPrime.stdout + agWsPrime.stdout);
     const oldSkill = join(home, ".claude", "skills", "old-skill");
     mkdirSync(oldSkill, { recursive: true });
     writeFileSync(join(r1.canonical, "scripts", "old-runner.mjs"), "");
@@ -587,7 +655,7 @@ function runFixtures() {
     check("re-install removes a skill and a script the new version no longer ships", r2.pruned === 1 && !existsSync(oldSkill) && !existsSync(join(r1.canonical, "scripts", "old-runner.mjs")), `pruned ${r2.pruned}`);
     check("install is idempotent", r2.placed === r1.placed && existsSync(join(home, ".claude", "skills", "triaging-requests", "SKILL.md")), `${r1.placed} ${r2.placed}`);
     check("re-install keeps one priming hook per harness", readFileSync(join(home, ".claude", "settings.json"), "utf8").split("memory-prime.mjs").length === 2 && readFileSync(join(home, ".codex", "hooks.json"), "utf8").split("memory-prime.mjs").length === 2 && readFileSync(join(home, ".gemini", "settings.json"), "utf8").split("memory-prime.mjs").length === 2 && JSON.parse(readFileSync(join(home, ".config", "opencode", "opencode.json"), "utf8")).instructions.filter((x) => x === digestPath).length === 1, "duplicate priming");
-    check("re-install keeps one guard hook per harness", readFileSync(join(home, ".claude", "settings.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(join(home, ".codex", "hooks.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(join(home, ".gemini", "settings.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(copilotHookFile, "utf8").split("guard.mjs").length === 2 && readFileSync(copilotHookFile, "utf8").split("memory-prime.mjs").length === 2, "duplicate guard");
+    check("re-install keeps one guard hook per harness", readFileSync(join(home, ".claude", "settings.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(join(home, ".codex", "hooks.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(join(home, ".gemini", "settings.json"), "utf8").split("guard.mjs").length === 2 && readFileSync(copilotHookFile, "utf8").split("guard.mjs").length === 2 && readFileSync(copilotHookFile, "utf8").split("memory-prime.mjs").length === 2 && readFileSync(agHookFile, "utf8").split("guard.mjs").length === 2 && readFileSync(agHookFile, "utf8").split("memory-prime.mjs").length === 2 && readFileSync(agHookFile, "utf8").split("finish-gate.mjs").length === 3, "duplicate guard");
     check("re-install keeps one finish gate per harness", JSON.stringify(gateCount()) === JSON.stringify(gateFiles.map(([, count]) => count)), JSON.stringify(gateCount()));
     check("re-install keeps one managed block", readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").split(BOOTSTRAP_START).length === 2, "duplicate block");
     const u = runUninstall({ home });
@@ -599,6 +667,9 @@ function runFixtures() {
     check("uninstall removes managed instructions and MCP entries, keeps user config", claudeAfter.includes("Keep this.") && !claudeAfter.includes(BOOTSTRAP_START) && !("factory-knowledge" in cursorAfter.mcpServers) && !("factory-knowledge" in opencodeAfter.mcp.servers) && !readFileSync(join(home, ".copilot", "copilot-instructions.md"), "utf8").includes(BOOTSTRAP_START) && !readFileSync(join(home, ".codeium", "windsurf", "memories", "global_rules.md"), "utf8").includes(BOOTSTRAP_START), "uninstall cleanup");
     check("uninstall removes memory priming config", !claudeAfter.includes("memory-prime.mjs") && !readFileSync(join(home, ".codex", "hooks.json"), "utf8").includes("memory-prime.mjs") && !readFileSync(join(home, ".gemini", "settings.json"), "utf8").includes("memory-prime.mjs") && !(opencodeAfter.instructions || []).some((x) => String(x).includes("digest.md")), "priming cleanup");
     check("uninstall removes guard hooks", !readFileSync(join(home, ".claude", "settings.json"), "utf8").includes("guard.mjs") && !readFileSync(join(home, ".codex", "hooks.json"), "utf8").includes("guard.mjs") && !readFileSync(join(home, ".gemini", "settings.json"), "utf8").includes("guard.mjs") && !existsSync(copilotHookFile), "guard cleanup");
+    const agHooksAfter = JSON.parse(readFileSync(agHookFile, "utf8"));
+    const agMcpAfter = JSON.parse(readFileSync(agMcpFile, "utf8"));
+    check("uninstall removes Antigravity hooks, skills and MCP while preserving user hooks", !existsSync(join(home, ".gemini", "config", "skills", "triaging-requests")) && !("factory-knowledge" in agMcpAfter.mcpServers) && agHooksAfter["user-hook"] && !agHooksAfter["factory-priming"] && !agHooksAfter["factory-guard"] && !agHooksAfter["factory-finish-gate"], JSON.stringify(agHooksAfter));
     mkdirSync(join(home, ".factory", "memory"), { recursive: true });
     mkdirSync(join(home, ".factory", "context"), { recursive: true });
     mkdirSync(join(home, ".factory", "todo"), { recursive: true });

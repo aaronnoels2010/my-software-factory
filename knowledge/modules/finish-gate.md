@@ -18,8 +18,9 @@ Entry points:
   the reason with `session.synthetic`.
 - `scripts/install.mjs:1` registers it in `registerGate`: Claude Code and Codex
   `SessionStart` and `Stop`, the file
-  `~/.copilot/hooks/factory-finish-gate.json` (`sessionStart`, `agentStop`) and
-  the file `~/.config/opencode/plugins/factory-finish-gate.js`.
+  `~/.copilot/hooks/factory-finish-gate.json` (`sessionStart`, `agentStop`),
+  the file `~/.config/opencode/plugins/factory-finish-gate.js` and Antigravity's
+  `~/.gemini/config/hooks.json` (`SessionStart`, `Stop`, reading `transcript_full.jsonl` when truncated).
 
 Invariants:
 
@@ -85,4 +86,4 @@ Gotchas:
 - To test the gate by hand, set `FACTORY_HOME` to a scratch folder, so that the
   test leaves no state in the real one.
 
-Basis: scripts/finish-gate.mjs@3f3f5d08371c, scripts/finish-gate-opencode.mjs@d750ea7a7bb5, scripts/install.mjs@6a4c123bd00d, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@e88915b1f574, scripts/check-report.mjs@8e6866e89852
+Basis: scripts/finish-gate.mjs@580ef459afe9, scripts/finish-gate-opencode.mjs@d750ea7a7bb5, scripts/install.mjs@b27464e03e75, scripts/doctor.mjs@407bc356fc2c, scripts/adopt-repo.mjs@e88915b1f574, scripts/check-report.mjs@8e6866e89852

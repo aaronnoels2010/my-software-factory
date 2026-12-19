@@ -103,15 +103,16 @@ function mcpConfigHasServer(file) {
 function hookPresent(entry) {
   try {
     const data = JSON.parse(fs.readFileSync(entry.file, "utf8"));
-    const groups = data.hooks && data.hooks[entry.hook || "PreToolUse"];
-    if (entry.kind === "copilot-hook") return Array.isArray(groups) && groups.some((h) => typeof h.command === "string" && h.command.includes(entry.value));
-    return Array.isArray(groups) && groups.some((g) => Array.isArray(g.hooks) && g.hooks.some((h) => typeof h.command === "string" && h.command.includes(entry.value)));
+    const list = entry.kind === "antigravity-hook" ? data[entry.name]?.[entry.hook] : data.hooks?.[entry.hook || "PreToolUse"];
+    const hasCmd = (h) => typeof h?.command === "string" && h.command.includes(entry.value);
+    return Array.isArray(list) && list.some((item) => (entry.kind !== "hook" && hasCmd(item)) || (Array.isArray(item?.hooks) && item.hooks.some(hasCmd)));
   } catch {
     return false;
   }
 }
 function primingPresent(entry) {
   try {
+    if (entry.kind === "antigravity-hook") return hookPresent(entry);
     if (entry.kind === "instructions") {
       const data = JSON.parse(fs.readFileSync(entry.file, "utf8"));
       return Array.isArray(data.instructions) && data.instructions.includes(entry.value);
@@ -255,7 +256,7 @@ function runCheck() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-doctor-check-"));
   const home = path.join(root, "home");
   try {
-    for (const dir of [".claude", ".cursor", ".codex", ".config/opencode"]) fs.mkdirSync(path.join(home, dir), { recursive: true });
+    for (const dir of [".claude", ".cursor", ".codex", ".config/opencode", ".gemini/config"]) fs.mkdirSync(path.join(home, dir), { recursive: true });
     fs.writeFileSync(path.join(home, ".claude", "CLAUDE.md"), "# User rules\n");
     runInstall({ home, noCli: true, skipVerify: true });
     const cleanEnv = { ...process.env, FACTORY_MEMORY_DIR: undefined, FACTORY_CONTEXT_DIR: undefined, FACTORY_TODO_DIR: undefined, FACTORY_GOAL_DIR: undefined };
@@ -323,6 +324,17 @@ function runCheck() {
     check("doctor reports a missing finish gate", badPriming.failed.includes("finish-gate"), JSON.stringify(badPriming.failed));
     const fixed = runDoctorFix({ home, env: cleanEnv, noCli: true });
     check("doctor --fix restores installation drift", fixed.result.ok === true && fixed.result.failed.length === 0 && fs.readFileSync(claudeSettingsFile, "utf8").includes("memory-prime.mjs") && fs.readFileSync(claudeSettingsFile, "utf8").includes("guard.mjs"), JSON.stringify(fixed.result.failed));
+
+    const agHooksFile = path.join(home, ".gemini", "config", "hooks.json");
+    const agBroken = JSON.parse(fs.readFileSync(agHooksFile, "utf8"));
+    delete agBroken["factory-priming"];
+    delete agBroken["factory-guard"];
+    delete agBroken["factory-finish-gate"];
+    fs.writeFileSync(agHooksFile, JSON.stringify(agBroken, null, 2) + "\n");
+    const badAg = runDoctor({ home, env: cleanEnv });
+    check("doctor reports missing Antigravity hooks", badAg.failed.includes("priming") && badAg.failed.includes("guards") && badAg.failed.includes("finish-gate"), JSON.stringify(badAg.failed));
+    const fixedAg = runDoctorFix({ home, env: cleanEnv, noCli: true });
+    check("doctor --fix restores Antigravity hooks", fixedAg.result.ok === true && fixedAg.result.failed.length === 0, JSON.stringify(fixedAg.result.failed));
 
     const jsonOutput = runDoctor({ home, env: cleanEnv });
     check("doctor returns structured checks", jsonOutput.checks.length >= 7 && jsonOutput.checks.every((c) => c.name && c.status && typeof c.detail === "string"), JSON.stringify(jsonOutput.checks));

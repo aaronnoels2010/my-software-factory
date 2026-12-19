@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // SessionStart hook output: refresh the global memory digest and print it plus
 // open goals and todos for this folder as additionalContext. Claude Code, Codex and Gemini
-// hook events accept this JSON; the "copilot" argument prints the flat Copilot CLI form.
+// hook events accept this JSON; "copilot" prints the flat Copilot CLI form;
+// "antigravity" reads cwd from stdin and prints injectSteps.
 // An empty store prints {} so the hook stays silent.
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -172,7 +173,19 @@ function main(argv) {
       updateGoal({ id: goal.id, status: "completed" }, { env: { FACTORY_GOAL_DIR: goalDir } });
       const doneOnly = JSON.stringify(prime({ FACTORY_MEMORY_DIR: join(dir, "empty-memory"), FACTORY_TODO_DIR: todoDir, FACTORY_GOAL_DIR: goalDir }, { project: dir }));
       if (doneOnly !== "{}") throw new Error(`completed goals and todos must not prime: ${doneOnly}`);
-      console.log("memory-prime --check: ok - empty, memory, goal, todo, handoff and completed SessionStart fixtures pass");
+      const agEmpty = formatOutput("antigravity", {});
+      if (JSON.stringify(agEmpty) !== "{}") throw new Error(`antigravity empty output must be {}, got ${JSON.stringify(agEmpty)}`);
+      const agOut = formatOutput("antigravity", out);
+      if (
+        !Array.isArray(agOut.injectSteps) ||
+        agOut.injectSteps.length !== 1 ||
+        typeof agOut.injectSteps[0]?.systemMessage?.systemMessage !== "string" ||
+        !agOut.injectSteps[0].systemMessage.systemMessage.includes("Prefer small checks") ||
+        "hookSpecificOutput" in agOut
+      ) {
+        throw new Error(`bad antigravity output: ${JSON.stringify(agOut)}`);
+      }
+      console.log("memory-prime --check: ok - empty, memory, goal, todo, handoff, completed and antigravity SessionStart fixtures pass");
       return 0;
     } catch (error) {
       console.error("memory-prime --check: " + error.message);
@@ -182,14 +195,36 @@ function main(argv) {
     }
   }
   try {
-    const out = prime(process.env);
-    // Copilot CLI reads additionalContext at the top level, not under hookSpecificOutput.
-    const flat = argv.includes("copilot") && out.hookSpecificOutput ? { additionalContext: out.hookSpecificOutput.additionalContext } : out;
-    process.stdout.write(JSON.stringify(flat) + "\n");
+    const mode = argv.includes("antigravity") ? "antigravity" : argv.includes("copilot") ? "copilot" : "default";
+    let project;
+    if (mode === "antigravity") {
+      try {
+        const raw = readFileSync(0, "utf8");
+        const data = raw.trim() ? JSON.parse(raw) : {};
+        if (data && typeof data === "object") {
+          if (typeof data.cwd === "string" && data.cwd) project = data.cwd;
+          else if (Array.isArray(data.workspacePaths) && typeof data.workspacePaths[0] === "string" && data.workspacePaths[0]) project = data.workspacePaths[0];
+        }
+      } catch {
+        // Invalid stdin falls back to process.cwd() in prime().
+      }
+    }
+    const out = prime(process.env, { project });
+    process.stdout.write(JSON.stringify(formatOutput(mode, out)) + "\n");
   } catch {
     process.stdout.write("{}\n");
   }
   return 0;
+}
+
+export function formatOutput(mode, out) {
+  if (!out.hookSpecificOutput) return {};
+  const text = out.hookSpecificOutput.additionalContext;
+  // Copilot CLI reads additionalContext at the top level, not under hookSpecificOutput.
+  if (mode === "copilot") return { additionalContext: text };
+  // Antigravity SessionStart expects strict protojson injectSteps.
+  if (mode === "antigravity") return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
+  return out;
 }
 
 if (process.argv[1] && (resolve(process.argv[1]) === fileURLToPath(import.meta.url) || process.argv[1].endsWith("memory-prime.mjs"))) {

@@ -4,8 +4,8 @@
 // stale. It adopts a repository that is not adopted yet. Any error lets the
 // agent finish. FACTORY_FINISH_GATE=off switches it off.
 // Usage (hook JSON on stdin):
-//   node scripts/finish-gate.mjs --start claude|codex|copilot|opencode
-//   node scripts/finish-gate.mjs --end claude|codex|copilot|opencode
+//   node scripts/finish-gate.mjs --start claude|codex|copilot|opencode|antigravity
+//   node scripts/finish-gate.mjs --end claude|codex|copilot|opencode|antigravity
 //   node scripts/finish-gate.mjs --check
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -216,18 +216,84 @@ export async function endTurn(input, { env = process.env, neverAdopt = NEVER_ADO
   return { nudge: items.length ? `Finish gate: files changed in this turn, and this is not complete yet.\n${items.map((item) => `- ${item}`).join("\n")}\nDo this now, then give your final reply again with the result block. The gate does not ask a second time.` : "" };
 }
 
+// Scan a JSONL file backwards in 64 KB chunks so large transcripts do not load
+// wholly into memory. Stops at the first parsed object where match(entry) returns a defined value.
+function findLastJsonl(file, marker, match) {
+  if (!file || !fs.existsSync(file)) return undefined;
+  const CHUNK = 64 * 1024;
+  let fd;
+  try {
+    fd = fs.openSync(file, "r");
+    let pos = fs.fstatSync(fd).size;
+    let carry = Buffer.alloc(0);
+    while (pos > 0) {
+      const size = Math.min(CHUNK, pos);
+      pos -= size;
+      const buf = Buffer.allocUnsafe(size);
+      fs.readSync(fd, buf, 0, size, pos);
+      const data = carry.length ? Buffer.concat([buf, carry]) : buf;
+      const start = pos > 0 ? data.indexOf(10) : -1;
+      if (pos > 0 && start === -1) {
+        carry = data;
+        continue;
+      }
+      const slice = start >= 0 ? data.subarray(start + 1) : data;
+      carry = start >= 0 ? data.subarray(0, start) : Buffer.alloc(0);
+      const lines = slice.toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i];
+        if (!line || !line.includes(marker)) continue;
+        let entry;
+        try { entry = JSON.parse(line); } catch { continue; }
+        const value = match(entry);
+        if (value !== undefined) return value;
+      }
+    }
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  return undefined;
+}
+
 // Copilot gives the path of its event log, not the reply.
 function lastReply(transcript) {
-  if (!transcript || !fs.existsSync(transcript)) return null;
-  for (const line of fs.readFileSync(transcript, "utf8").split("\n").reverse()) {
-    if (!line.includes('"assistant.message"')) continue;
-    const { type, data } = JSON.parse(line);
-    if (type === "assistant.message" && data.content) return data.content;
-  }
-  return null;
+  return findLastJsonl(transcript, '"assistant.message"', (entry) =>
+    entry.type === "assistant.message" && entry.data?.content ? entry.data.content : undefined
+  ) ?? null;
+}
+
+// Antigravity writes compact entries to transcript.jsonl and full content to
+// sibling transcript_full.jsonl when truncated_fields includes "content".
+function lastAntigravityReply(transcript) {
+  const entry = findLastJsonl(transcript, '"PLANNER_RESPONSE"', (item) => {
+    if (item.type !== "PLANNER_RESPONSE") return undefined;
+    const truncated = Array.isArray(item.truncated_fields) && item.truncated_fields.includes("content");
+    if (truncated || (typeof item.content === "string" && item.content)) return { item, truncated };
+    return undefined;
+  });
+  if (!entry) return null;
+  if (!entry.truncated) return entry.item.content;
+  const fullPath = path.join(path.dirname(transcript), "transcript_full.jsonl");
+  return findLastJsonl(fullPath, '"PLANNER_RESPONSE"', (full) =>
+    full.step_index === entry.item.step_index && full.type === "PLANNER_RESPONSE" && typeof full.content === "string" && full.content
+      ? full.content
+      : undefined
+  ) ?? null;
 }
 
 export function readInput(harness, data) {
+  if (harness === "antigravity") {
+    const ws = Array.isArray(data.workspacePaths) && typeof data.workspacePaths[0] === "string" && data.workspacePaths[0] ? data.workspacePaths[0] : undefined;
+    return {
+      harness,
+      session: data.conversationId,
+      cwd: (typeof data.cwd === "string" && data.cwd) || ws,
+      source: data.source,
+      reply: lastAntigravityReply(data.transcriptPath),
+      again: data.continuationActive === true,
+      waiting: false,
+    };
+  }
   if (harness === "copilot") {
     return { harness, session: data.sessionId, cwd: data.cwd, source: data.source, reply: lastReply(data.transcriptPath), again: data.stop_hook_active === true, waiting: false };
   }
@@ -495,6 +561,33 @@ async function runCheck() {
     must(copilot.session === "y" && copilot.reply === "Last" && copilot.again === false && copilot.waiting === false, `copilot input wrong: ${JSON.stringify(copilot)}`);
     must(readInput("copilot", { sessionId: "y", transcriptPath: path.join(temp, "absent") }).reply === null, "copilot without a transcript should give null");
 
+    const agDir = path.join(temp, "ag-logs");
+    fs.mkdirSync(agDir, { recursive: true });
+    const agTranscript = path.join(agDir, "transcript.jsonl");
+    const agFull = path.join(agDir, "transcript_full.jsonl");
+    fs.writeFileSync(agTranscript, [
+      JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", content: "Old reply" }),
+      JSON.stringify({ step_index: 2, type: "PLANNER_RESPONSE", content: "Short...", truncated_fields: ["content"] }),
+      "",
+    ].join("\n"));
+    fs.writeFileSync(agFull, [
+      JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", content: "Old reply" }),
+      JSON.stringify({ step_index: 2, type: "PLANNER_RESPONSE", content: `Full reply\n\n${VALID}` }),
+      "",
+    ].join("\n"));
+    const ag = readInput("antigravity", { conversationId: "ag-1", workspacePaths: ["/ws"], transcriptPath: agTranscript, continuationActive: true });
+    must(ag.session === "ag-1" && ag.cwd === "/ws" && ag.again === true && ag.waiting === false && ag.reply?.includes("Full reply") && ag.reply?.includes("Outcome:"), `antigravity input wrong: ${JSON.stringify(ag)}`);
+    const agMissingFull = path.join(temp, "ag-missing-full");
+    fs.mkdirSync(agMissingFull, { recursive: true });
+    const agOnlyCompact = path.join(agMissingFull, "transcript.jsonl");
+    fs.writeFileSync(agOnlyCompact, [
+      JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", content: "Old reply" }),
+      JSON.stringify({ step_index: 2, type: "PLANNER_RESPONSE", truncated_fields: ["content"] }),
+      "",
+    ].join("\n"));
+    must(readInput("antigravity", { conversationId: "ag-3", transcriptPath: agOnlyCompact }).reply === null, "truncated entry without transcript_full.jsonl should return null");
+    must(readInput("antigravity", { conversationId: "ag-2", transcriptPath: path.join(temp, "absent") }).reply === null, "antigravity without a transcript should give null");
+
     // The OpenCode plugin, with a stand-in for OpenCode.
     const { default: plugin } = await import("./finish-gate-opencode.mjs");
     let context;
@@ -563,15 +656,31 @@ async function runCheck() {
     must(call("--start", "claude", hook).stdout.trim() === "{}", "a start without a setup should print an empty object");
     const elsewhere = makeRepo("cli-elsewhere", false);
     must(call("--start", "claude", { session_id: "c", cwd: elsewhere }, { FACTORY_GATE_TEST_ROOT: path.join(temp, "other") }).stdout.trim() === "{}", "the test root should lift the temp rule only inside that folder");
-    const shapes = { claude: (out) => out.hookSpecificOutput?.hookEventName === "SessionStart" && out.hookSpecificOutput.additionalContext, codex: (out) => out.hookSpecificOutput?.additionalContext, copilot: (out) => out.additionalContext, opencode: (out) => out.message };
+    const shapes = { claude: (out) => out.hookSpecificOutput?.hookEventName === "SessionStart" && out.hookSpecificOutput.additionalContext, codex: (out) => out.hookSpecificOutput?.additionalContext, copilot: (out) => out.additionalContext, opencode: (out) => out.message, antigravity: (out) => out.injectSteps?.[0]?.systemMessage?.systemMessage };
     for (const [harness, read] of Object.entries(shapes)) {
       const fresh = makeRepo(`cli-${harness}`, false);
-      const input = harness === "copilot" ? { sessionId: "c", cwd: fresh } : { session_id: "c", cwd: fresh };
+      const input = harness === "copilot" ? { sessionId: "c", cwd: fresh } : harness === "antigravity" ? { conversationId: "c", cwd: fresh } : { session_id: "c", cwd: fresh };
       const out = call("--start", harness, input, { FACTORY_GATE_TEST_ROOT: temp });
       let text = "";
       try { text = read(JSON.parse(out.stdout)) || ""; } catch { /* checked below */ }
       must(text.includes("orchestrating-factory"), `${harness} should get the setup message at the start: ${out.stdout} ${out.stderr}`);
     }
+    const agStartQuiet = call("--start", "antigravity", { conversationId: "c", cwd: cli });
+    must(agStartQuiet.status === 0 && agStartQuiet.stdout.trim() === "{}", `antigravity quiet start should print {}: ${agStartQuiet.stdout}`);
+    edit(cli, "src/b.js", "2\n");
+    const agOff = call("--end", "antigravity", { conversationId: "ag-c", cwd: cli }, { FACTORY_FINISH_GATE: "off" });
+    must(agOff.status === 0 && JSON.parse(agOff.stdout || "{}").decision === "stop", `antigravity off should return stop decision: ${agOff.stdout}`);
+    const agRepo = makeRepo("ag-cli");
+    await start(agRepo, { session: "ag-c" });
+    edit(agRepo, "src/b.js", "2\n");
+    const agBadT = path.join(agDir, "bad-transcript.jsonl");
+    fs.writeFileSync(agBadT, JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", content: "Done." }) + "\n");
+    const agEnd = call("--end", "antigravity", { conversationId: "ag-c", cwd: agRepo, transcriptPath: agBadT, continuationActive: false });
+    const agEndJson = JSON.parse(agEnd.stdout || "{}");
+    must(agEnd.status === 0 && agEndJson.decision === "continue" && String(agEndJson.reason || "").includes("result block"), `antigravity end should continue with reason: ${agEnd.stdout} ${agEnd.stderr}`);
+    edit(agRepo, "src/b.js", "3\n");
+    const agAllow = call("--end", "antigravity", { conversationId: "ag-c", cwd: agRepo, transcriptPath: agBadT, continuationActive: true });
+    must(agAllow.status === 0 && JSON.parse(agAllow.stdout || "{}").decision === "stop", `antigravity end continuation should stop: ${agAllow.stdout}`);
     edit(cli, "src/b.js", "2\n");
     const off = call("--end", "claude", hook, { FACTORY_FINISH_GATE: "off" });
     must(off.status === 0 && off.stdout.trim() === "{}", "the gate should be silent when it is off");
@@ -599,6 +708,7 @@ async function runCheck() {
 
 // Each harness reads a message at session start from its own field.
 function startAnswer(harness, message) {
+  if (harness === "antigravity") return { injectSteps: [{ systemMessage: { systemMessage: message } }] };
   if (harness === "copilot") return { additionalContext: message };
   if (harness === "opencode") return { message };
   return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: message } };
@@ -611,7 +721,7 @@ async function main(argv) {
     console.log("usage: node scripts/finish-gate.mjs --start HARNESS | --end HARNESS | --check");
     return 0;
   }
-  let answer = {};
+  let answer = mode === "--end" && harness === "antigravity" ? { decision: "stop" } : {};
   try {
     if (process.env.FACTORY_FINISH_GATE !== "off") {
       const input = readInput(harness, JSON.parse(fs.readFileSync(0, "utf8")));
@@ -624,7 +734,7 @@ async function main(argv) {
         if (message) answer = startAnswer(harness, message);
       } else {
         const { nudge } = await endTurn(input, options);
-        if (nudge) answer = { decision: "block", reason: nudge };
+        if (nudge) answer = { decision: harness === "antigravity" ? "continue" : "block", reason: nudge };
       }
     }
   } catch (error) {

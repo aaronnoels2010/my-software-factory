@@ -24,7 +24,8 @@ Entry points:
   `HEAD` and set of code files exits 2 with `guard: NUDGE` and a short simplify checklist that names
   the `simplifying-code` skill.
 - `scripts/install.mjs:1` registers `guard.mjs --hook` in Claude Code and
-  Codex `PreToolUse` and Gemini `BeforeTool`.
+  Codex `PreToolUse`, Gemini `BeforeTool`, Copilot `PreToolUse` and Antigravity
+  `PreToolUse` (`~/.gemini/config/hooks.json`, exits 0 with JSON `decision`).
 - `scripts/adopt-repo.mjs:1` seeds `Level: L1` and `Protected:` in
   `knowledge/adoption.md`, prints the guard command in its managed block, and
   installs `.git/hooks/pre-commit` (`--staged`) and `.git/hooks/pre-push`
@@ -116,4 +117,4 @@ Gotchas:
   `scripts/workspace-store.mjs`; redact the command or reference a secret
   location instead of passing the value.
 
-Basis: scripts/shell-commands.mjs@9b2c8387fd82, scripts/guard.mjs@add94b36bad8, scripts/workspace-store.mjs@574328e3a585, scripts/install.mjs@6a4c123bd00d, scripts/doctor.mjs@9730eee8bc5e, scripts/adopt-repo.mjs@e88915b1f574, scripts/simplify-nudge.mjs@fd560c383ad1
+Basis: scripts/shell-commands.mjs@9b2c8387fd82, scripts/guard.mjs@5f968c4691a5, scripts/workspace-store.mjs@574328e3a585, scripts/install.mjs@b27464e03e75, scripts/doctor.mjs@407bc356fc2c, scripts/adopt-repo.mjs@e88915b1f574, scripts/simplify-nudge.mjs@fd560c383ad1
